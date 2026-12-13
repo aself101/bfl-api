@@ -43,7 +43,16 @@ import {
   logger,
   recordSafeEntry,
 } from './utils.js';
-import { getOutputDir, MODELS, MODEL_FIELDS, validateModelParams } from './config.js';
+import { getOutputDir, MODELS, validateModelParams } from './config.js';
+import {
+  unsupportedParamKeys,
+  unsupportedMediaOptions,
+  takesFastMode,
+  takesGrounding,
+  groundingFlag,
+  parseBoundingBoxes,
+  formatFromUrl,
+} from './cli-helpers.js';
 import type {
   SubmitResult,
   ModelEndpointKey,
@@ -677,44 +686,6 @@ function addModelParams(model: ModelEndpointKey, params: GenerationParams, optio
 }
 
 /**
- * FLUX 3 Image's `grounding` is a boolean; the CLI shares `--grounding <mode>`
- * with FLUX 3.1 (auto / force / off), so map on/off here and refuse the rest.
- */
-function groundingFlag(value: string | boolean): boolean {
-  if (value === false || value === 'off') return false;
-  if (value === true || value === 'on') return true;
-  throw new Error(`Invalid input: --grounding for FLUX 3 Image is on or off (got "${String(value)}")`);
-}
-
-/**
- * `--bounding-boxes` takes a JSON array inline or a path to a .json file holding one.
- */
-function parseBoundingBoxes(value: string): unknown[] {
-  const inline = /^\s*[[{]/.test(value);
-  let text = value;
-  if (!inline) {
-    try {
-      text = readFileSync(value, 'utf8');
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
-      throw new Error(`Invalid input: --bounding-boxes is neither inline JSON nor a readable file (${code})`);
-    }
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`Invalid input: --bounding-boxes is not valid JSON (${(error as Error).message})`);
-  }
-  // A single box is accepted as a one-element list.
-  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) parsed = [parsed];
-  if (!Array.isArray(parsed)) {
-    throw new Error('Invalid input: --bounding-boxes must be a JSON array of boxes (or one box)');
-  }
-  return parsed;
-}
-
-/**
  * Parse one --reference spec, `type:path-or-url` with type image, video or audio,
  * into a FLUX 3.1 Video reference. Images are base64-encoded (as every other
  * image input is); video and audio URLs pass through, local files are encoded.
@@ -910,37 +881,27 @@ function summarizeParams(params: GenerationParams): string {
   );
 }
 
-/**
- * Remove, with a warning, every param the model's schema does not declare.
- * The API method would drop them anyway (it sends only MODEL_FIELDS); doing it
- * here keeps the dry-run line and the metadata `parameters` equal to what is
- * sent, so `--seed 7` on a model without a seed is not recorded as if it were,
- * and `--webhook-url` on a model without webhooks says it will poll instead.
- */
-function dropUnsupportedParams(model: ModelEndpointKey, params: GenerationParams): void {
-  const allowed = new Set(MODEL_FIELDS[model]);
-  for (const key of Object.keys(params)) {
-    if (allowed.has(key)) continue;
-    logger.warn(`"${key}" is not a ${MODELS[model].label} parameter; not sent`);
-    delete params[key];
-  }
+/** Warnings already printed this run, so a batch of prompts says each once. */
+const warnedOnce = new Set<string>();
+function warnOnce(message: string): void {
+  if (warnedOnce.has(message)) return;
+  warnedOnce.add(message);
+  logger.warn(message);
 }
 
 /**
- * Image format named by a result URL's path extension, or undefined. Only the
- * path is read; the signed query string is not.
+ * Remove, with a warning, every param the model will not send. The API method
+ * would drop them anyway (it sends only the schema's fields, and FLUX 3 Video
+ * only its mode's); doing it here keeps the dry-run line and the metadata
+ * `parameters` equal to what is sent, so `--seed 7` on a model without a seed is
+ * not recorded as if it were, and `--webhook-url` on a model without webhooks
+ * says it will poll instead.
  */
-function formatFromUrl(url: unknown): OutputFormat | undefined {
-  if (typeof url !== 'string') return undefined;
-  try {
-    const ext = path.extname(new URL(url).pathname).toLowerCase();
-    if (ext === '.jpg' || ext === '.jpeg') return 'jpeg';
-    if (ext === '.png') return 'png';
-    if (ext === '.webp') return 'webp';
-  } catch {
-    // not a URL: fall through to the default
+function dropUnsupportedParams(model: ModelEndpointKey, params: GenerationParams): void {
+  for (const key of unsupportedParamKeys(model, params)) {
+    warnOnce(`"${key}" is not a ${MODELS[model].label} parameter${params.mode && model === 'flux-3-video' ? ` in ${String(params.mode)} mode` : ''}; not sent`);
+    delete params[key];
   }
-  return undefined;
 }
 
 /**
@@ -1141,12 +1102,21 @@ function validateInputs(model: ModelEndpointKey, options: CliOptions): void {
     }
   }
 
-  // Flags that only some FLUX 3 / 3.1 models map; say so rather than ignore them.
-  if (options.fast && model !== 'flux-3-1-image' && model !== 'flux-3-1-video') {
-    logger.warn(`--fast applies to FLUX 3.1 Image and Video only; ignored for ${MODELS[model].label}`);
+  // Flags some models do not take: say so rather than ignore them.
+  if (options.fast && !takesFastMode(model)) {
+    logger.warn(`--fast does not apply to ${MODELS[model].label}; ignored`);
   }
-  if (options.grounding !== undefined && model !== 'flux-3-image' && model !== 'flux-3-1-image') {
-    logger.warn(`--grounding applies to FLUX 3 Image and FLUX 3.1 Image only; ignored for ${MODELS[model].label}`);
+  if (options.grounding !== undefined && !takesGrounding(model)) {
+    logger.warn(`--grounding does not apply to ${MODELS[model].label}; ignored`);
+  }
+  // Media flags the model will not send are dropped before any file is read,
+  // so they cost no I/O and a bad path on one cannot fail the run.
+  const optionBag = options as unknown as Record<string, unknown>;
+  for (const { option, param } of unsupportedMediaOptions(model, optionBag, options.videoMode)) {
+    const flag = `--${option.replace(/[A-Z0-9]/g, (c) => `-${c.toLowerCase()}`)}`;
+    const inMode = model === 'flux-3-video' && options.videoMode ? ` in ${options.videoMode} mode` : '';
+    logger.warn(`${flag} (${param}) is not a ${MODELS[model].label} parameter${inMode}; ignored`);
+    delete optionBag[option];
   }
 
   if (model === 'flux-pro-fill-finetuned') {

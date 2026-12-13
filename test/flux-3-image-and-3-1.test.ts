@@ -104,7 +104,7 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
 
     it('refuses width without height before any request', async () => {
       await expect(api.generateFlux3Image({ prompt: 'p', width: 1024 })).rejects.toThrow(
-        'Invalid input for FLUX 3 Image: width and height must be set together'
+        'Invalid input: width and height must be set together for flux-3-image'
       );
       expect(httpCalls.post).not.toHaveBeenCalled();
     });
@@ -172,7 +172,7 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
     });
 
     it("refuses a mask with no images (the mask applies to image 1), including images: ''", async () => {
-      for (const images of [undefined, [], '', ['']]) {
+      for (const images of [undefined, [], '']) {
         await expect(api.generateFlux31Image({ prompt: 'p', mask: 'm', images })).rejects.toThrow(
           'mask needs at least one image'
         );
@@ -191,6 +191,24 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
         api.generateFlux3ImageKlein({ prompt: 'p', images: Array(11).fill('a') })
       ).rejects.toThrow('Maximum 10 images');
       expect(httpCalls.post).not.toHaveBeenCalled();
+    });
+
+    it('counts images as sent: an array entry, even empty, is an image the server receives', () => {
+      expect(validateModelParams('flux-3-image', { width: 4096, height: 4096, images: [''] }).valid).toBe(false);
+      expect(validateModelParams('flux-3-1-image', { mask: 'm', images: ['', ...Array(9).fill('a')] }).valid).toBe(false);
+    });
+
+    it('treats a non-number width as set, so a lone one is still refused', () => {
+      expect(validateModelParams('flux-3-image', { width: '1024' } as never).errors).toContain(
+        'width and height must be set together for flux-3-image'
+      );
+    });
+
+    it('lets exact width and height override the image-reading presets', async () => {
+      expect(validateModelParams('flux-3-image', { resolution: 'match_input', width: 1024, height: 1024 }).valid).toBe(true);
+      expect(
+        validateModelParams('flux-3-1-image', { aspect_ratio: 'match_first_image', width: 1024, height: 768 }).valid
+      ).toBe(true);
     });
 
     it('refuses presets that read the first image when there is none', async () => {

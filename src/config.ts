@@ -610,10 +610,10 @@ export function validateFlux3Family(model: string, params: ValidationParams): st
   const errors: string[] = [];
   const rule = FLUX3_FAMILY_RULES[model];
   if (!rule) return errors;
-  // '' and null are dropped from the payload by pick(), so they are not images.
-  const images = (Array.isArray(params.images) ? params.images : [params.images]).filter(
-    (i) => i !== undefined && i !== null && i !== ''
-  );
+  // Count what is sent: pick() drops a top-level undefined / null / '' but sends
+  // an array as it is, empty entries included.
+  const raw = params.images;
+  const images: unknown[] = Array.isArray(raw) ? raw : raw === undefined || raw === null || raw === '' ? [] : [raw];
   const hasMask = params.mask !== undefined && params.mask !== null && params.mask !== '';
   const maxImages = hasMask && rule.maxImagesWithMask !== undefined ? rule.maxImagesWithMask : rule.maxImages;
   if (images.length > maxImages) {
@@ -622,19 +622,22 @@ export function validateFlux3Family(model: string, params: ValidationParams): st
   if (hasMask && images.length === 0) {
     errors.push(`mask needs at least one image for ${model}: it masks image 1`);
   }
-  for (const [field, value] of rule.needsImages ?? []) {
+  // Any non-null width / height counts as set: a string from a JS caller is still
+  // sent, and one without the other is the error to catch.
+  const hasW = params.width !== undefined && params.width !== null;
+  const hasH = params.height !== undefined && params.height !== null;
+  // Exact width and height override resolution and aspect_ratio, presets included.
+  for (const [field, value] of hasW && hasH ? [] : rule.needsImages ?? []) {
     if (params[field] === value && images.length === 0) {
       errors.push(`${field} '${value}' needs at least one image for ${model}`);
     }
   }
 
-  const hasW = typeof params.width === 'number';
-  const hasH = typeof params.height === 'number';
   if (hasW !== hasH) {
     errors.push(`width and height must be set together for ${model}`);
   } else if (hasW && hasH) {
-    const w = params.width as number;
-    const h = params.height as number;
+    const w = Number(params.width);
+    const h = Number(params.height);
     const pixels = w * h;
     const cap = images.length > 0 && rule.maxPixelsWithImages !== undefined ? rule.maxPixelsWithImages : FLUX3_MAX_PIXELS;
     if (pixels > cap) {

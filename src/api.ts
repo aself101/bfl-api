@@ -118,10 +118,10 @@ function isTaskResultBody(body: unknown): body is TaskResult {
  * counts, mask needs images, input-dependent presets), checked before submit the
  * same way the CLI checks them. The schemas are strict; this saves the round trip.
  */
-function assertFlux3Family(model: ModelEndpointKey, params: object, label: string): void {
+function assertFlux3Family(model: ModelEndpointKey, params: object): void {
   const errors = validateFlux3Family(model, params as Record<string, unknown>);
   if (errors.length > 0) {
-    throw new Error(`Invalid input for ${label}: ${errors.join('; ')}`);
+    throw new Error(`Invalid input: ${errors.join('; ')}`);
   }
 }
 
@@ -1060,7 +1060,7 @@ export class BflAPI {
     if (!params.prompt) {
       throw new Error('prompt is required for FLUX 3 Image');
     }
-    assertFlux3Family('flux-3-image', params, 'FLUX 3 Image');
+    assertFlux3Family('flux-3-image', params);
     return this._submitGeneration('flux-3-image', pick(params, MODEL_FIELDS['flux-3-image']));
   }
 
@@ -1080,7 +1080,7 @@ export class BflAPI {
     if (!params.prompt) {
       throw new Error('prompt is required for FLUX 3 Image Klein');
     }
-    assertFlux3Family('flux-3-image-klein', params, 'FLUX 3 Image Klein');
+    assertFlux3Family('flux-3-image-klein', params);
     return this._submitGeneration('flux-3-image-klein', pick(params, MODEL_FIELDS['flux-3-image-klein']));
   }
 
@@ -1112,7 +1112,7 @@ export class BflAPI {
     if (!params.prompt) {
       throw new Error('prompt is required for FLUX 3.1 Image');
     }
-    assertFlux3Family('flux-3-1-image', params, 'FLUX 3.1 Image');
+    assertFlux3Family('flux-3-1-image', params);
     return this._submitGeneration('flux-3-1-image', pick(params, MODEL_FIELDS['flux-3-1-image']));
   }
 
@@ -1145,7 +1145,7 @@ export class BflAPI {
     }
     const errors = validateFlux31VideoInputs(params);
     if (errors.length > 0) {
-      throw new Error(`Invalid input for FLUX 3.1 Video: ${errors.join('; ')}`);
+      throw new Error(`Invalid input: ${errors.join('; ')}`);
     }
     const payload = pick(params, MODEL_FIELDS['flux-3-1-video']);
     if (Array.isArray(params.references)) {

@@ -64,9 +64,12 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   before the dry-run line, the request and the metadata file. Before, the API method dropped it
   silently while the dry-run line and metadata still recorded it: `--seed 7` on a model with no
   seed was written down as if it had been sent, and `--webhook-url` on a model with no webhook
-  fields left the user waiting for a webhook while the CLI polled. `--fast` and `--grounding`
-  likewise warn on models that do not take them.
-- `--bounding-boxes` accepts a single box object as well as an array. A value that is neither
+  fields left the user waiting for a webhook while the CLI polled. FLUX 3 Video is judged by
+  its mode (`--keyframe` with `--video-mode t2v` is dropped). Media flags the model does not
+  take are dropped before any file is read. Each warning prints once per run, not once per
+  prompt. `--fast` and `--grounding` likewise warn on models that do not take them.
+- `--bounding-boxes` accepts a single box object (one whose keys are box fields) as well as an
+  array. A value that is neither
   inline JSON nor a readable file is reported as invalid input, not as a failed generation.
 - The CLI records a bounding box's `desc` whole in the dry-run line and the metadata file, as it
   does `prompt`. Under the length rule a description over 120 characters would have been
