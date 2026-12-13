@@ -186,3 +186,16 @@ export function formatFromUrl(url: unknown): OutputFormat | undefined {
   }
   return undefined;
 }
+
+/**
+ * The prefix for a failed generation's message. A failure before the request was
+ * submitted (a bad flag, an unreadable or invalid input file) never reached the
+ * API, so it is "Invalid input"; calling it a generation failure points the user
+ * at the wrong thing. After submit, it is "Generation failed", unless the message
+ * already says "Invalid input" (the API methods check some rules before sending).
+ */
+export function failureMessage(message: string, submitted: boolean): string {
+  // The API methods' own pre-request checks run inside submit and already say so.
+  if (message.startsWith('Invalid input')) return message;
+  return submitted ? `Generation failed: ${message}` : `Invalid input: ${message}`;
+}

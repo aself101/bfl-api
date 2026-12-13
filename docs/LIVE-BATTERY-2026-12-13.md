@@ -58,8 +58,9 @@ audio reference shaped the soundtrack was not judged.
    "maximum_approved_safety_tolerance":4,"approved_category_levels":{"sexual":3,
    "violence":4,"hate":2,"self_harm":4}}` in 0.7 s, at no cost. This confirms DECISIONS #19:
    the schema allows 6, this account allows 4, and the server tells the two apart. The CLI
-   prints the body as raw JSON under `Invalid parameters:`. A message that names the
-   approved maximum would read better (not done; tracker issue).
+   prints the body as raw JSON under `Invalid parameters:`. *Fixed after the battery:* the
+   message now names the requested value, the approved maximum and the per-category levels,
+   re-checked live at no cost.
 3. **A masked edit cost 14 credits, against 1.5 for generating the same 1333×750 image.**
    The output size was unchanged, and the price came back on submit, so it is the API's
    price for this request, not something the wrapper sent. BFL's published 3.1 price table
@@ -79,6 +80,7 @@ audio reference shaped the soundtrack was not judged.
    (run 3, 0.98 MP custom, billed as 1k); Klein 0.9.
 6. **Pre-existing, seen in passing:** a local file that fails image validation is reported
    as `Generation failed:` although no request was made. Only errors whose message starts
-   with `Invalid input` get the "never reached the API" label.
+   with `Invalid input` get the "never reached the API" label. *Fixed after the battery:* the
+   CLI now labels anything that fails before submit as `Invalid input:`.
 7. Tasks were again regional (`us7`, `us10`, `isr`), and every poll used the submit
    response's `polling_url`. Fast 3.1 video renders finished in 11–21 s wall time.

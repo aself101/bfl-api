@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/bfl-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-533%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-538%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for the [Black Forest Labs API](https://docs.bfl.ml/) covering every
@@ -530,8 +530,11 @@ Publishing is manual: bump `version` in `package.json`, add a CHANGELOG entry, `
 - **`Content was moderated`** — the *generated output* was flagged; retry with a different prompt or
   seed. **`Request was moderated`** — the *prompt or an input image* was flagged; revise them. Both
   fail at once and are not retried (1.x kept polling a moderated request until the timeout).
-- **`safety_tolerance` 5 or 6 refused** although the wrapper accepted it: BFL allows above 4 only
-  for organizations with an approved moderation policy.
+- **`safety_tolerance … is above this account's approved maximum of 4`**: the wrapper accepts
+  0–6, but BFL allows above 4 only for organizations with an approved moderation policy. The
+  refusal costs nothing; lower the value and retry.
+- **`Invalid input: …`** means the run stopped before anything was sent (a bad flag or input
+  file); **`Generation failed: …`** means BFL received the request.
 - **`Task not found` / 404 from `--get-result`** — tasks are regional; pass the `polling_url` from
   the submit response or the metadata file (`--polling-url`). Otherwise the id is wrong or the task
   expired; results are retained ~1 hour.

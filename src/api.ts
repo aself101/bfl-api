@@ -115,6 +115,32 @@ function isTaskResultBody(body: unknown): body is TaskResult {
 }
 
 /**
+ * Plain-language messages for structured error details BFL documents by `code`.
+ * Returns undefined for anything else, which keeps the raw detail. The full body
+ * stays on `BflHttpError.body` either way, for callers that act on the fields.
+ */
+function describeKnownErrorDetail(detail: unknown): string | undefined {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return undefined;
+  const d = detail as Record<string, unknown>;
+  if (d.code === 'safety_tolerance_not_approved') {
+    const requested = typeof d.requested_safety_tolerance === 'number' ? d.requested_safety_tolerance : '?';
+    const max = typeof d.maximum_approved_safety_tolerance === 'number' ? d.maximum_approved_safety_tolerance : '?';
+    const levels =
+      d.approved_category_levels && typeof d.approved_category_levels === 'object'
+        ? Object.entries(d.approved_category_levels as Record<string, unknown>)
+            .map(([k, v]) => `${k} ${String(v)}`)
+            .join(', ')
+        : '';
+    return (
+      `safety_tolerance ${requested} is above this account's approved maximum of ${max}` +
+      (levels ? ` (approved per category: ${levels})` : '') +
+      '. BFL allows more only for organizations with an approved moderation policy; lower safety_tolerance and retry.'
+    );
+  }
+  return undefined;
+}
+
+/**
  * The FLUX 3 / 3.1 rules that span fields (paired width/height, pixel area, image
  * counts, mask needs images, input-dependent presets), checked before submit the
  * same way the CLI checks them. The schemas are strict; this saves the round trip.
@@ -255,6 +281,9 @@ export class BflAPI {
         ? (body as { detail?: unknown; error?: string })
         : undefined;
     const errorDetail = responseData?.detail || responseData?.error || fallback;
+
+    const known = describeKnownErrorDetail(errorDetail);
+    if (known) return known;
 
     // If errorDetail is an object, stringify it
     if (typeof errorDetail === 'object' && errorDetail !== null) {

@@ -282,6 +282,39 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
     });
   });
 
+  describe('safety_tolerance_not_approved (live response, 2026-12-13 battery)', () => {
+    const body = {
+      detail: {
+        code: 'safety_tolerance_not_approved',
+        requested_safety_tolerance: 5,
+        maximum_approved_safety_tolerance: 4,
+        approved_category_levels: { sexual: 3, violence: 4, hate: 2, self_harm: 4 },
+      },
+    };
+
+    it('says what was refused and what the account allows, instead of raw JSON', async () => {
+      httpCalls.post.mockRejectedValue({ response: { status: 422, data: body }, message: 'Request failed' });
+      const err = await api.generateFlux3ImageKlein({ prompt: 'p', safety_tolerance: 5 }).catch((e: Error) => e);
+      expect((err as Error).message).toBe(
+        "Invalid parameters: safety_tolerance 5 is above this account's approved maximum of 4 " +
+          '(approved per category: sexual 3, violence 4, hate 2, self_harm 4). ' +
+          'BFL allows more only for organizations with an approved moderation policy; lower safety_tolerance and retry.'
+      );
+      expect((err as Error).message).not.toContain('{');
+      expect((err as { body?: unknown }).body).toEqual(body);
+    });
+
+    it('still shows any other structured 422 detail as JSON', async () => {
+      httpCalls.post.mockRejectedValue({
+        response: { status: 422, data: { detail: { code: 'something_else', field: 'x' } } },
+        message: 'Request failed',
+      });
+      await expect(api.generateFlux3ImageKlein({ prompt: 'p' })).rejects.toThrow(
+        'Invalid parameters: {"code":"something_else","field":"x"}'
+      );
+    });
+  });
+
   describe('2026-12 spec changes to existing models', () => {
     it('forwards user on the Ultra finetune (absent from its schema until the 2026-12 spec)', async () => {
       await api.generateFluxProUltraFinetuned({ finetune_id: 'ft', prompt: 'p', user: 'u1' });

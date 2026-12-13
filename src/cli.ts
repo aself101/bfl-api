@@ -54,6 +54,7 @@ import {
   groundingFlag,
   parseBoundingBoxes,
   formatFromUrl,
+  failureMessage,
 } from './cli-helpers.js';
 import type {
   SubmitResult,
@@ -897,6 +898,9 @@ async function generate(
   if (prompt) logger.info(`Prompt: "${prompt}"`);
   logger.info('='.repeat(60));
 
+  // Set once the request is handed to the API: a failure before that is the
+  // input's, not the generation's (see failureMessage).
+  let submitted = false;
   try {
     // Prepare parameters based on model
     const params: GenerationParams = {};
@@ -924,6 +928,7 @@ async function generate(
 
     // Submit generation request
     logger.info('Submitting generation request...');
+    submitted = true;
     const task = await submit(api, model, params);
 
     logger.info(`Task submitted: ${task.id}`);
@@ -1018,10 +1023,7 @@ async function generate(
   } catch (error) {
     const err = error as Error;
     logger.error('='.repeat(60));
-    // A local validation failure never reached the API — calling it a
-    // "generation failure" would point the user at the wrong thing.
-    const label = err.message.startsWith('Invalid input') ? '' : 'Generation failed: ';
-    logger.error(`${batchPrefix}${label}${err.message}`);
+    logger.error(`${batchPrefix}${failureMessage(err.message, submitted)}`);
     logger.error('='.repeat(60));
 
     return {

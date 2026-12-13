@@ -82,6 +82,20 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   does `prompt`. Under the length rule a description over 120 characters would have been
   recorded as `<base64 …>`.
 
+- A refused `safety_tolerance` now reads as a sentence: "safety_tolerance 5 is above this
+  account's approved maximum of 4 (approved per category: …)". BFL answers 422 with a
+  structured `safety_tolerance_not_approved` detail, which the error message used to print as
+  raw JSON. The full body is still on `BflHttpError.body`. Any other structured detail is
+  shown as before. Production mode (`NODE_ENV=production`) keeps its generic
+  `Invalid parameters`.
+
+### Fixed
+
+- The CLI labels a failure before the request is sent as `Invalid input:`, not
+  `Generation failed:`. A missing or invalid input file used to read as a failed generation,
+  though nothing had reached the API (seen in the 2026-12-13 live battery; the behaviour dates
+  from 2.0).
+
 ### Deprecated
 
 - `generateFluxProFillFinetuned` / `--flux-fill-finetuned`. BFL retired

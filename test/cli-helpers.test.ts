@@ -16,6 +16,7 @@ import {
   groundingFlag,
   parseBoundingBoxes,
   formatFromUrl,
+  failureMessage,
 } from '../src/cli-helpers.js';
 import { MODEL_KEYS } from '../src/config.js';
 
@@ -175,5 +176,24 @@ describe('round-3 review fixes', () => {
     for (const { option, param } of [...IMAGE_INPUTS, ...VIDEO_INPUTS]) {
       expect(MEDIA_OPTION_PARAMS[option]).toBe(param);
     }
+  });
+});
+
+describe('failureMessage: "Invalid input" before the request, "Generation failed" after', () => {
+  it('labels a local file failure as invalid input, not a generation failure', () => {
+    expect(
+      failureMessage('File does not appear to be a valid image (PNG, JPEG, WebP, or GIF): ./tone.wav', false)
+    ).toBe('Invalid input: File does not appear to be a valid image (PNG, JPEG, WebP, or GIF): ./tone.wav');
+  });
+
+  it('labels a server-side failure as a generation failure', () => {
+    expect(failureMessage('Content was moderated', true)).toBe('Generation failed: Content was moderated');
+  });
+
+  it('leaves a message that already says Invalid input alone, before or after submit', () => {
+    expect(failureMessage('Invalid input: x', false)).toBe('Invalid input: x');
+    expect(failureMessage('Invalid input: width and height must be set together', true)).toBe(
+      'Invalid input: width and height must be set together'
+    );
   });
 });
