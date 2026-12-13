@@ -1348,7 +1348,10 @@ export class BflAPI {
    *
    * @throws BflTaskError if the task settles in a failure state (Error, moderated, Task not found)
    * @throws BflPollingUrlRefusedError if the polling URL is not one the API key may be sent to
-   * @throws Error if the wait times out or the retry budget is spent
+   * @throws BflHttpError / BflNetworkError if a poll fails with an error that is not retried
+   *   (401, 404, 429, other non-502/503 statuses, or a non-retryable network code), or the
+   *   last one once the retry budget is spent
+   * @throws Error if the wait times out
    *
    * @example
    * const result = await api.waitForResult('abc123', {

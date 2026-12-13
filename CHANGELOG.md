@@ -114,8 +114,8 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   re-run. The label now follows where the run was and the error's type: `Invalid input:` for
   any validation error, `Not sent:` for an input that could not be read, `Rejected by BFL:` for
   a 4xx other than 408 on submit, `Submit failed (BFL may or may not have received it, and may
-  bill it; check your BFL usage before retrying):` for a 408, 5xx, network failure or timeout
-  on submit, `Generation failed:` for a failed task (no longer
+  bill it; check your BFL usage before retrying):` for a 408, 5xx, dropped connection or
+  timeout on submit (a connection never made reads `Not sent:`), `Generation failed:` for a failed task (no longer
   doubled), `Lost track of the task:` for "Task not found", `Stopped waiting:` for a poll timeout or a
   refused polling URL, `Generated but not saved:` when the task finished but the media was
   not downloaded, and `Generation returned nothing to save:` for a Ready result with no media

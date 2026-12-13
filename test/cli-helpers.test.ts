@@ -206,7 +206,7 @@ describe('failureMessage: what a failure means for the user, by phase and error 
 
   it('submit: a 4xx is a refusal; a 5xx, network error or timeout may have created a billed task', () => {
     expect(failureMessage(new BflHttpError('Invalid parameters: x', 422), 'submit')).toBe('Rejected by BFL: Invalid parameters: x');
-    for (const e of [new BflHttpError('Gateway timeout', 504), new BflNetworkError('ECONNREFUSED'), 'plain string']) {
+    for (const e of [new BflHttpError('Gateway timeout', 504), new BflNetworkError('socket hang up', 'ECONNRESET'), 'plain string']) {
       expect(failureMessage(e, 'submit')).toMatch(/^Submit failed \(BFL may or may not have received it, and may bill it; check your BFL usage before retrying\): /);
     }
   });
@@ -239,6 +239,22 @@ describe('failureMessage: what a failure means for the user, by phase and error 
     expect(getResultCommand({ id: 't' })).toBe("bfl --get-result 't'");
   });
 
+  it('submit: a connection never made sent nothing; a reset after connecting may have', () => {
+    expect(failureMessage(new BflNetworkError('getaddrinfo ENOTFOUND api.bfl.ai', 'ENOTFOUND'), 'submit')).toBe(
+      'Not sent: getaddrinfo ENOTFOUND api.bfl.ai'
+    );
+    expect(failureMessage(new BflNetworkError('connect ECONNREFUSED', 'ECONNREFUSED'), 'submit')).toMatch(/^Not sent: /);
+    expect(failureMessage(new BflNetworkError('socket hang up', 'ECONNRESET'), 'submit')).toMatch(/^Submit failed \(BFL may or may not/);
+  });
+
+  it('cli.ts throws NoMediaUrlError for a Ready result without media (the function is not importable: cli.ts runs main)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../src/cli.ts', import.meta.url), 'utf8');
+    const at = source.indexOf('if (!result.result?.sample)');
+    expect(at).toBeGreaterThan(0);
+    expect(source.slice(at, at + 120)).toContain('throw new NoMediaUrlError()');
+  });
+
   it('submit: a 408 may have arrived, like a 5xx', () => {
     expect(failureMessage(new BflHttpError('Request Timeout', 408), 'submit')).toMatch(/^Submit failed \(BFL may or may not/);
   });
@@ -259,9 +275,9 @@ describe('failureMessage: what a failure means for the user, by phase and error 
       task
     );
     expect(m).toBe(
-      "Stopped waiting: Refusing to send the API key to polling URL https://evil.example/x: it must be https on bfl.ai. The task may still finish and be billed; check it in the BFL dashboard. Or try the global host, which answers 404 for a regional task: bfl --get-result 'task-1'"
+      'Stopped waiting: Refusing to send the API key to polling URL https://evil.example/x: it must be https on bfl.ai. The task task-1 may still finish and be billed; check it in the BFL dashboard.'
     );
-    expect(m).not.toContain('--polling-url');
+    expect(m).not.toContain('--get-result');
   });
 
   it('waitForResult passes the typed refusal through, so the CLI can label it', async () => {

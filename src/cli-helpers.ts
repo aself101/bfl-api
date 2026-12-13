@@ -9,7 +9,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { MODEL_FIELDS, MODEL_CONSTRAINTS, FLUX3_VIDEO_MODE_FIELDS, FLUX31_BOUNDING_BOX_FIELDS } from './config.js';
 import { BflValidationError, BflTaskError, BflPollingUrlRefusedError } from './api.js';
-import { BflHttpError } from './http.js';
+import { BflHttpError, BflNetworkError } from './http.js';
 import type { ModelEndpointKey, OutputFormat } from './types/index.js';
 
 /**
@@ -226,7 +226,7 @@ function recoverHint(task: FailedTask | undefined): string {
 }
 
 /** `msg` as the first sentence of a longer message, without doubling its period. */
-function sentence(msg: string): string {
+export function sentence(msg: string): string {
   return /[.!?]$/.test(msg) ? msg : `${msg}.`;
 }
 
@@ -242,6 +242,19 @@ export class NoMediaUrlError extends Error {
   }
 }
 
+/**
+ * Network error codes that mean no connection was made, so the request never
+ * left the machine: DNS failure, refused or unreachable host, connect timeout.
+ */
+const NEVER_CONNECTED: ReadonlySet<string> = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
 /** Labels that mean "nothing reached BFL". */
 const INVALID = 'Invalid input: ';
 
@@ -253,12 +266,14 @@ const INVALID = 'Invalid input: ';
  * - A validation error (BflValidationError, or the CLI's own checks, whose
  *   messages already begin "Invalid input"): `Invalid input:`, once, in any phase.
  * - prepare, anything else (reading or downloading an input): `Not sent:`.
- * - submit, BflHttpError 4xx other than 408: `Rejected by BFL:`. A 408, a 5xx, a
- *   network error or a timeout: BFL may have created (and may bill) the task.
+ * - submit, BflHttpError 4xx other than 408: `Rejected by BFL:`. A network error
+ *   from a connection never made (DNS, refused, unreachable): `Not sent:`. A 408,
+ *   a 5xx, or any other network error or timeout: BFL may have created (and may
+ *   bill) the task.
  * - wait, BflTaskError: `Generation failed:`, unless BFL lost the task ("Task not
  *   found"), which may still exist; that prints the --get-result command.
  * - wait, BflPollingUrlRefusedError: `Stopped waiting:`, pointing at the dashboard
- *   and at the id-only command (the global host; a regional task answers 404).
+ *   (no command can poll a URL the SDK refuses).
  * - wait, anything else (poll timeout, polling errors): `Stopped waiting:`, the
  *   task may still finish and be billed.
  * - save, NoMediaUrlError: `Generation returned nothing to save:`.
@@ -274,6 +289,8 @@ export function failureMessage(error: unknown, phase: GenerationPhase, task?: Fa
     case 'prepare':
       return `Not sent: ${msg}`;
     case 'submit':
+      // A connection that was never made sent nothing.
+      if (error instanceof BflNetworkError && error.code && NEVER_CONNECTED.has(error.code)) return `Not sent: ${msg}`;
       // 408 is a timeout: like a 5xx, the request may have arrived and created a task.
       if (error instanceof BflHttpError && error.status >= 400 && error.status < 500 && error.status !== 408) {
         return `Rejected by BFL: ${msg}`;
@@ -287,12 +304,11 @@ export function failureMessage(error: unknown, phase: GenerationPhase, task?: Fa
         return msg.startsWith('Generation failed') ? msg : `Generation failed: ${msg}`;
       }
       if (error instanceof BflPollingUrlRefusedError) {
-        // --get-result with this URL is refused the same way, and without it the
-        // global host cannot see a regional task: there is no command to offer.
-        const globalTry = task?.id
-          ? ` Or try the global host, which answers 404 for a regional task: ${getResultCommand({ id: task.id })}`
-          : '';
-        return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed; check it in the BFL dashboard.${globalTry}`;
+        // No command can help: --get-result with this URL is refused the same way,
+        // and without it the request goes to baseUrl, which answers 404 for a task
+        // served elsewhere and points back at the refused URL. (An id-only fallback
+        // was tried in review round 4 and removed in round 5 for that loop.)
+        return `Stopped waiting: ${sentence(msg)} The task${task?.id ? ` ${task.id}` : ''} may still finish and be billed; check it in the BFL dashboard.`;
       }
       return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed.${recoverHint(task)}`;
     }

@@ -57,6 +57,7 @@ import {
   failureMessage,
   getResultCommand,
   NoMediaUrlError,
+  sentence,
 } from './cli-helpers.js';
 import type { GenerationPhase, FailedTask } from './cli-helpers.js';
 import type {
@@ -1001,7 +1002,7 @@ async function generate(
       } catch (error) {
         // draft_enhance needs this file; its URL is signed and expires.
         logger.warn(
-          `Saved ${outputPath}, but the draft cache was not saved: ${(error as Error).message}. ` +
+          `Saved ${outputPath}, but the draft cache was not saved: ${sentence((error as Error).message)} ` +
             `Its signed URL lasts about an hour: take result.draft_cache from ` +
             `${getResultCommand({ id: task.id, pollingUrl: task.polling_url })} and download it before then.`
         );
