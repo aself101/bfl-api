@@ -230,6 +230,18 @@ function sentence(msg: string): string {
   return /[.!?]$/.test(msg) ? msg : `${msg}.`;
 }
 
+/**
+ * BFL reported a task Ready but its result carried no media URL. Thrown by the
+ * CLI so the failure is labelled as what it is: a finished (likely billed) task
+ * with nothing to download, not an expiring URL to recover.
+ */
+export class NoMediaUrlError extends Error {
+  constructor() {
+    super('BFL reported the task Ready but returned no media URL');
+    this.name = 'NoMediaUrlError';
+  }
+}
+
 /** Labels that mean "nothing reached BFL". */
 const INVALID = 'Invalid input: ';
 
@@ -241,16 +253,17 @@ const INVALID = 'Invalid input: ';
  * - A validation error (BflValidationError, or the CLI's own checks, whose
  *   messages already begin "Invalid input"): `Invalid input:`, once, in any phase.
  * - prepare, anything else (reading or downloading an input): `Not sent:`.
- * - submit, BflHttpError 4xx: `Rejected by BFL:`. A 5xx, a network error or a
- *   timeout: BFL may have created (and may bill) the task, so it says so.
+ * - submit, BflHttpError 4xx other than 408: `Rejected by BFL:`. A 408, a 5xx, a
+ *   network error or a timeout: BFL may have created (and may bill) the task.
  * - wait, BflTaskError: `Generation failed:`, unless BFL lost the task ("Task not
  *   found"), which may still exist; that prints the --get-result command.
  * - wait, BflPollingUrlRefusedError: `Stopped waiting:`, pointing at the dashboard
- *   (no command can poll a URL the SDK refuses).
+ *   and at the id-only command (the global host; a regional task answers 404).
  * - wait, anything else (poll timeout, polling errors): `Stopped waiting:`, the
  *   task may still finish and be billed.
- * - save: `Generated but not saved:`; the task finished but the media was not
- *   downloaded or written (including a Ready result with no media URL).
+ * - save, NoMediaUrlError: `Generation returned nothing to save:`.
+ * - save, anything else: `Generated but not saved:`; the media was not downloaded
+ *   or written.
  */
 export function failureMessage(error: unknown, phase: GenerationPhase, task?: FailedTask): string {
   const msg = messageOf(error);
@@ -261,7 +274,10 @@ export function failureMessage(error: unknown, phase: GenerationPhase, task?: Fa
     case 'prepare':
       return `Not sent: ${msg}`;
     case 'submit':
-      if (error instanceof BflHttpError && error.status >= 400 && error.status < 500) return `Rejected by BFL: ${msg}`;
+      // 408 is a timeout: like a 5xx, the request may have arrived and created a task.
+      if (error instanceof BflHttpError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+        return `Rejected by BFL: ${msg}`;
+      }
       return `Submit failed (BFL may or may not have received it, and may bill it; check your BFL usage before retrying): ${msg}`;
     case 'wait': {
       if (error instanceof BflTaskError) {
@@ -273,11 +289,17 @@ export function failureMessage(error: unknown, phase: GenerationPhase, task?: Fa
       if (error instanceof BflPollingUrlRefusedError) {
         // --get-result with this URL is refused the same way, and without it the
         // global host cannot see a regional task: there is no command to offer.
-        return `Stopped waiting: ${sentence(msg)} The task${task?.id ? ` ${task.id}` : ''} may still finish and be billed; check it in the BFL dashboard.`;
+        const globalTry = task?.id
+          ? ` Or try the global host, which answers 404 for a regional task: ${getResultCommand({ id: task.id })}`
+          : '';
+        return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed; check it in the BFL dashboard.${globalTry}`;
       }
       return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed.${recoverHint(task)}`;
     }
     case 'save':
+      if (error instanceof NoMediaUrlError) {
+        return `Generation returned nothing to save: ${sentence(msg)} The task finished and was likely billed. See what BFL returned before re-running.${recoverHint(task)}`;
+      }
       return `Generated but not saved: ${sentence(msg)} BFL finished the task; its result URL lasts about an hour.${recoverHint(task)}`;
   }
 }

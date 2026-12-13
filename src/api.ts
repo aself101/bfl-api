@@ -1227,6 +1227,7 @@ export class BflAPI {
    * @param pollingUrl - The polling_url from the submit response. Tasks are regional; without
    *   it the global host is tried, which returns 404 for tasks served elsewhere.
    * @returns Task result object
+   * @throws BflPollingUrlRefusedError if the polling URL is not one the API key may be sent to
    *
    * @example
    * const result = await api.getResult(task.id, task.polling_url);
@@ -1305,7 +1306,7 @@ export class BflAPI {
    * is bfl.ai, a subdomain of it, or exactly the configured baseUrl host (so
    * a proxy or gateway keeps working).
    *
-   * @throws Error naming the (redacted) URL when it is not trusted
+   * @throws BflPollingUrlRefusedError naming the (redacted) URL when it is not trusted
    */
   private _assertTrustedPollingUrl(pollingUrl: string): void {
     let parsed: URL;
@@ -1345,7 +1346,9 @@ export class BflAPI {
    * @param options - Polling options
    * @returns Completed task result
    *
-   * @throws Error if task fails, times out, or max retries exceeded
+   * @throws BflTaskError if the task settles in a failure state (Error, moderated, Task not found)
+   * @throws BflPollingUrlRefusedError if the polling URL is not one the API key may be sent to
+   * @throws Error if the wait times out or the retry budget is spent
    *
    * @example
    * const result = await api.waitForResult('abc123', {

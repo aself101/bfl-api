@@ -113,15 +113,17 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   costly, a task that finished and was billed but whose download failed, which invited a paid
   re-run. The label now follows where the run was and the error's type: `Invalid input:` for
   any validation error, `Not sent:` for an input that could not be read, `Rejected by BFL:` for
-  a 4xx on submit, `Submit failed (BFL may or may not have received it, and may bill it):` for a
-  5xx, network failure or timeout on submit, `Generation failed:` for a failed task (no longer
+  a 4xx other than 408 on submit, `Submit failed (BFL may or may not have received it, and may
+  bill it; check your BFL usage before retrying):` for a 408, 5xx, network failure or timeout
+  on submit, `Generation failed:` for a failed task (no longer
   doubled), `Lost track of the task:` for "Task not found", `Stopped waiting:` for a poll timeout or a
-  refused polling URL, and `Generated but not saved:` when the task finished but the media was
-  not downloaded (a Ready result with no media URL included). Where a command can help, the
-  message prints a shell-quoted `bfl --get-result` for the task. The batch
+  refused polling URL, `Generated but not saved:` when the task finished but the media was
+  not downloaded, and `Generation returned nothing to save:` for a Ready result with no media
+  URL. Where a command can help, the message prints a shell-quoted `bfl --get-result` for the
+  task. The batch
   summary carries the same labels. The behaviour dated from 2.0.
 - A draft cache or metadata file that cannot be written after the media is saved is now a
-  warning (the draft-cache one prints the `--get-result` command, since its URL expires); the
+  warning (the draft-cache one says where to find its URL, which expires); the
   run succeeds and reports the saved file. It used to fail the run and leave the
   saved file out of the summary.
 

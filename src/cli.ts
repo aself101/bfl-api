@@ -56,6 +56,7 @@ import {
   formatFromUrl,
   failureMessage,
   getResultCommand,
+  NoMediaUrlError,
 } from './cli-helpers.js';
 import type { GenerationPhase, FailedTask } from './cli-helpers.js';
 import type {
@@ -957,7 +958,7 @@ async function generate(
     // Save result: from here on the task is done (and billed)
     phase = 'save';
     if (!result.result?.sample) {
-      throw new Error('BFL reported the task Ready but returned no media URL');
+      throw new NoMediaUrlError();
     }
     const outputDir = options.outputDir || getOutputDir();
     const modelDir = path.join(outputDir, model);
@@ -1001,7 +1002,8 @@ async function generate(
         // draft_enhance needs this file; its URL is signed and expires.
         logger.warn(
           `Saved ${outputPath}, but the draft cache was not saved: ${(error as Error).message}. ` +
-            `Its URL lasts about an hour; fetch it with: ${getResultCommand({ id: task.id, pollingUrl: task.polling_url })}`
+            `Its signed URL lasts about an hour: take result.draft_cache from ` +
+            `${getResultCommand({ id: task.id, pollingUrl: task.polling_url })} and download it before then.`
         );
       }
     }

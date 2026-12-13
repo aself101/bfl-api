@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/bfl-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-552%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-554%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for the [Black Forest Labs API](https://docs.bfl.ml/) covering every
@@ -539,12 +539,13 @@ Publishing is manual: bump `version` in `package.json`, add a CHANGELOG entry, `
   refusal costs nothing; lower the value and retry.
 - **What a CLI failure label means:** `Invalid input:` and `Not sent:`: nothing reached BFL
   (a rejected flag or value, or an input file that could not be read or downloaded).
-  `Rejected by BFL:`: BFL refused the request (a 4xx); nothing was generated. `Submit failed
-  (BFL may or may not have received it, and may bill it):`: a 5xx, network failure or timeout
-  while submitting. `Generation failed:`: the task ran and failed (an error or moderation).
+  `Rejected by BFL:`: BFL refused the request (a 4xx other than 408); nothing was generated.
+  `Submit failed (BFL may or may not have received it, and may bill it; check your BFL usage
+  before retrying):`: a 408 or 5xx, a network failure or a timeout while submitting. `Generation failed:`: the task ran and failed (an error or moderation).
   `Lost track of the task:` or `Stopped waiting:`: the task may still exist, finish and be
   billed. `Generated but not saved:`: BFL finished (and billed) the task but the media was not
-  downloaded, so do not re-run it. Where it can help, the message prints a `bfl --get-result …`
+  downloaded, so do not re-run it. `Generation returned nothing to save:`: BFL reported the task
+  Ready with no media URL; check what it returned before re-running. Where it can help, the message prints a `bfl --get-result …`
   command for the task; a result URL lasts about an hour. If the media was saved but the draft cache or metadata file was not,
   the run still succeeds and says what was not written.
 - **`Task not found` / 404 from `--get-result`** — tasks are regional; pass the `polling_url` from

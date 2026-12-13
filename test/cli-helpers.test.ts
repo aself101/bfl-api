@@ -17,6 +17,8 @@ import {
   parseBoundingBoxes,
   formatFromUrl,
   failureMessage,
+  getResultCommand,
+  NoMediaUrlError,
 } from '../src/cli-helpers.js';
 import { BflValidationError, BflTaskError, BflHttpError, BflNetworkError, BflPollingUrlRefusedError } from '../src/api.js';
 import { MODEL_KEYS } from '../src/config.js';
@@ -222,10 +224,23 @@ describe('failureMessage: what a failure means for the user, by phase and error 
     );
   });
 
-  it('save: a Ready result with no media URL is a finished, billed task that was not saved', () => {
-    expect(failureMessage(new Error('BFL reported the task Ready but returned no media URL'), 'save', task)).toMatch(
-      /^Generated but not saved: BFL reported the task Ready but returned no media URL\. BFL finished the task/
+  it('save: a Ready result with no media URL says so, with no URL to recover and no "do not re-run"', () => {
+    const m = failureMessage(new NoMediaUrlError(), 'save', task);
+    expect(m).toBe(
+      `Generation returned nothing to save: BFL reported the task Ready but returned no media URL. The task finished and was likely billed. See what BFL returned before re-running. ${hint}`
     );
+    expect(m).not.toContain('lasts about an hour');
+  });
+
+  it('getResultCommand quotes the id and polling URL, and omits a missing URL', () => {
+    expect(getResultCommand({ id: 'a b', pollingUrl: 'https://api.us10.bfl.ai/v1/get_result?id=a' })).toBe(
+      "bfl --get-result 'a b' --polling-url 'https://api.us10.bfl.ai/v1/get_result?id=a'"
+    );
+    expect(getResultCommand({ id: 't' })).toBe("bfl --get-result 't'");
+  });
+
+  it('submit: a 408 may have arrived, like a 5xx', () => {
+    expect(failureMessage(new BflHttpError('Request Timeout', 408), 'submit')).toMatch(/^Submit failed \(BFL may or may not/);
   });
 
   it('wait: a poll timeout says the task may still finish, without doubling a period', () => {
@@ -244,9 +259,9 @@ describe('failureMessage: what a failure means for the user, by phase and error 
       task
     );
     expect(m).toBe(
-      'Stopped waiting: Refusing to send the API key to polling URL https://evil.example/x: it must be https on bfl.ai. The task task-1 may still finish and be billed; check it in the BFL dashboard.'
+      "Stopped waiting: Refusing to send the API key to polling URL https://evil.example/x: it must be https on bfl.ai. The task may still finish and be billed; check it in the BFL dashboard. Or try the global host, which answers 404 for a regional task: bfl --get-result 'task-1'"
     );
-    expect(m).not.toContain('--get-result');
+    expect(m).not.toContain('--polling-url');
   });
 
   it('waitForResult passes the typed refusal through, so the CLI can label it', async () => {
