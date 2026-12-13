@@ -84,3 +84,24 @@ audio reference shaped the soundtrack was not judged.
    CLI now labels anything that fails before submit as `Invalid input:`.
 7. Tasks were again regional (`us7`, `us10`, `isr`), and every poll used the submit
    response's `polling_url`. Fast 3.1 video renders finished in 11–21 s wall time.
+
+## Verdaccio rehearsal of 2.1.0 — 2026-12-13
+
+`npm publish` of `aa194c2` to the local Verdaccio, then `npm install -g bfl-api@2.1.0
+--prefix <scratch> --registry http://localhost:4873/`, and every check below run through that
+installed `bfl` / `import 'bfl-api'`, not the working tree. Tarball: 32 files, 130.6 kB.
+
+| check | result |
+|---|---|
+| `bfl --version` | 2.1.0 |
+| `--help` lists the 6 new model flags and the 7 new input/parameter flags | all present |
+| `--examples` has the FLUX 3 / 3.1 image, 3.1 video and preview sections | present |
+| `bfl-api` exports `BflValidationError`, `BflPollingUrlRefusedError`; `bfl-api/utils` `audioToReferenceSource`; `bfl-api/config` `validateFlux3Family`, 27 `MODELS` | present |
+| the six new `BflAPI` methods | present |
+| dry runs: FLUX 3 Image `match_input` edit, 3.1 mask + `--fast`, 3.1 video with video + audio references, FLUX.2 [pro] preview | all built a payload |
+| live: `--safety-tolerance 5` on Klein | `Rejected by BFL: … approved maximum of 4 …`, no charge |
+| live: Klein 768sq | saved JPEG + metadata; quoted 0.8 credits |
+
+Publish hygiene: the lockfile has no `localhost:4873` entry (the jq scan fires on a poisoned
+copy), no `.npmrc` in the repo, `git status` clean after the publish. npmjs `latest` was 2.0.2
+and 2.1.0 absent at the time of the rehearsal.
