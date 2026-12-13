@@ -465,7 +465,10 @@ validating them.
 
 FLUX 3 Image has no `output_format`, so `MODELS` declares no default for it. The
 CLI takes the file extension from the result URL's path and falls back to `.jpg`.
-This has not been checked against a live result. `[VERIFY]` on the first live run.
+The 2026-12-13 live battery confirmed it: FLUX 3 Image returns `sample.png`, PNG bytes,
+named `.png` (`LIVE-BATTERY-2026-12-13.md`, finding 1). Declaring `png` in `MODELS`
+instead would fail the drift check, which requires a declared default to match a spec
+`output_format` that this schema does not have.
 
 ## 21. A retired endpoint is deprecated, not removed
 

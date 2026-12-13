@@ -5,6 +5,7 @@ What lives here, and which files are ours.
 | File | Origin | What it is |
 |---|---|---|
 | `DECISIONS.md` | ours | The design decisions behind 2.0, with the reasoning and what breaks if the reasoning stops holding. Start here. |
+| `LIVE-BATTERY-2026-12-13.md` | ours | Live run of the 2.1 endpoints (FLUX 3 / 3.1 image and video, the FLUX.2 previews) and the safety-tolerance cap, with cost and findings. |
 | `LIVE-BATTERY-2026-09-21.md` | ours | Record of two full live runs against the production API — every endpoint, with cost, latency, and the defects each run surfaced. |
 | `openapi-snapshot-2026-12-13.json` | BFL | Snapshot of `https://api.bfl.ai/openapi.json` that 2.1 was built against. `npm run check:spec:snapshot` uses it as the offline baseline. |
 | `openapi-snapshot-2026-09-20.json` | BFL | The snapshot 2.0 was built against. Kept as the record of that baseline. |
