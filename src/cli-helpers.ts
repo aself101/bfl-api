@@ -8,6 +8,8 @@
 import { readFileSync } from 'fs';
 import path from 'path';
 import { MODEL_FIELDS, MODEL_CONSTRAINTS, FLUX3_VIDEO_MODE_FIELDS, FLUX31_BOUNDING_BOX_FIELDS } from './config.js';
+import { BflValidationError, BflTaskError } from './api.js';
+import { BflHttpError } from './http.js';
 import type { ModelEndpointKey, OutputFormat } from './types/index.js';
 
 /**
@@ -187,15 +189,60 @@ export function formatFromUrl(url: unknown): OutputFormat | undefined {
   return undefined;
 }
 
+/** Where a generation was when it failed. */
+export type GenerationPhase = 'prepare' | 'submit' | 'wait' | 'save';
+
+/** The task a failure belongs to, once BFL has accepted one. */
+export interface FailedTask {
+  id?: string;
+  pollingUrl?: string;
+}
+
+/** The text of whatever was thrown, without assuming it is an Error. */
+function messageOf(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  return String(error ?? 'unknown error');
+}
+
+/** How to look the task up again (the polling URL carries no secret: it is the task's own URL). */
+function recoverHint(task?: FailedTask): string {
+  if (!task?.id) return '';
+  const url = task.pollingUrl ? ` --polling-url '${task.pollingUrl}'` : '';
+  return ` Check it with: bfl --get-result ${task.id}${url}`;
+}
+
 /**
- * The prefix for a failed generation's message. A failure before the request was
- * submitted (a bad flag, an unreadable or invalid input file) never reached the
- * API, so it is "Invalid input"; calling it a generation failure points the user
- * at the wrong thing. After submit, it is "Generation failed", unless the message
- * already says "Invalid input" (the API methods check some rules before sending).
+ * A failed generation's message, labelled by what it means for the user: was
+ * anything sent, did BFL refuse it, did the task fail, or did it succeed (and get
+ * billed) without being saved. The label follows the phase and the error's type,
+ * not its wording, except that a message already saying "Invalid input" or
+ * "Generation failed" is not labelled twice.
+ *
+ * - prepare, or a BflValidationError at submit: nothing reached BFL ("Not sent").
+ * - submit, BflHttpError: BFL answered and refused ("Rejected by BFL").
+ * - submit, anything else (network, timeout): it may or may not have arrived.
+ * - wait, BflTaskError: the task ran and failed ("Generation failed").
+ * - wait, anything else (poll timeout, polling errors): we stopped waiting; the
+ *   task may still finish and be billed.
+ * - save: the task finished and was billed; only the download or write failed.
  */
-export function failureMessage(message: string, submitted: boolean): string {
-  // The API methods' own pre-request checks run inside submit and already say so.
-  if (message.startsWith('Invalid input')) return message;
-  return submitted ? `Generation failed: ${message}` : `Invalid input: ${message}`;
+export function failureMessage(error: unknown, phase: GenerationPhase, task?: FailedTask): string {
+  const msg = messageOf(error);
+  if (msg.startsWith('Invalid input')) return msg;
+  switch (phase) {
+    case 'prepare':
+      return `Not sent: ${msg}`;
+    case 'submit':
+      if (error instanceof BflValidationError) return `Not sent: ${msg}`;
+      if (error instanceof BflHttpError) return `Rejected by BFL: ${msg}`;
+      return `Submit failed (BFL may or may not have received it): ${msg}`;
+    case 'wait':
+      if (error instanceof BflTaskError) return msg.startsWith('Generation failed') ? msg : `Generation failed: ${msg}`;
+      return `Stopped waiting: ${msg}. The task may still finish and be billed.${recoverHint(task)}`;
+    case 'save':
+      return `Generated but not saved: ${msg}. BFL finished the task; its result URL lasts about an hour.${recoverHint(task)}`;
+  }
 }

@@ -56,6 +56,7 @@ import {
   formatFromUrl,
   failureMessage,
 } from './cli-helpers.js';
+import type { GenerationPhase, FailedTask } from './cli-helpers.js';
 import type {
   SubmitResult,
   ModelEndpointKey,
@@ -898,9 +899,10 @@ async function generate(
   if (prompt) logger.info(`Prompt: "${prompt}"`);
   logger.info('='.repeat(60));
 
-  // Set once the request is handed to the API: a failure before that is the
-  // input's, not the generation's (see failureMessage).
-  let submitted = false;
+  // Where the generation is, so a failure says whether anything was sent or
+  // billed (see failureMessage). The task, once BFL accepts one, for the hint.
+  let phase: GenerationPhase = 'prepare';
+  let failedTask: FailedTask | undefined;
   try {
     // Prepare parameters based on model
     const params: GenerationParams = {};
@@ -928,8 +930,9 @@ async function generate(
 
     // Submit generation request
     logger.info('Submitting generation request...');
-    submitted = true;
+    phase = 'submit';
     const task = await submit(api, model, params);
+    failedTask = { id: task.id, pollingUrl: task.polling_url };
 
     logger.info(`Task submitted: ${task.id}`);
     if (task.cost !== undefined && task.cost !== null) logger.info(`Estimated cost: ${task.cost} credits`);
@@ -942,6 +945,7 @@ async function generate(
     logger.info(`Polling URL: ${task.polling_url}`);
 
     // Wait for result with auto-polling
+    phase = 'wait';
     const result = await api.waitForResult(task.id, {
       pollingUrl: task.polling_url,
       timeout: options.timeout || (info.media === 'video' ? 900 : 300),
@@ -949,7 +953,8 @@ async function generate(
       showSpinner: true,
     });
 
-    // Save result
+    // Save result: from here on the task is done (and billed)
+    phase = 'save';
     const outputDir = options.outputDir || getOutputDir();
     const modelDir = path.join(outputDir, model);
     await ensureDirectory(modelDir);
@@ -1021,14 +1026,15 @@ async function generate(
       metadata,
     };
   } catch (error) {
-    const err = error as Error;
     logger.error('='.repeat(60));
-    logger.error(`${batchPrefix}${failureMessage(err.message, submitted)}`);
+    const message = failureMessage(error, phase, failedTask);
+    logger.error(`${batchPrefix}${message}`);
     logger.error('='.repeat(60));
 
+    // The batch summary repeats this, so it carries the label too.
     return {
       success: false,
-      error: err.message,
+      error: message,
       prompt,
     };
   }

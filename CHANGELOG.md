@@ -37,6 +37,10 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
 - `audioToReferenceSource` in `bfl-api/utils`. It turns a local audio file into a typed data URI
   (wav, mp3, m4a, aac, ogg, flac; ≤20 MB) and passes a validated URL through.
 - `validateFlux3Family`, `validateFlux31VideoInputs` and `FLUX3_MAX_PIXELS` in `bfl-api/config`.
+- `BflValidationError`, thrown by every generation method's own checks before a request is
+  sent (a missing required field, a broken FLUX 3 / 3.1 rule). It extends `Error` and keeps the
+  2.0 messages, so code that matched on the text still works; `instanceof` now tells "not
+  sent" from a failure at BFL.
 - `validateModelParams` and the four new API methods check the FLUX 3 / 3.1 rules that span
   fields before a request is sent: paired `width`/`height`, pixel area (≤16,822,272;
   ≤4,194,304 on FLUX 3 Image with references; ≥250,000 and within 8:1 on 3.1), image counts
@@ -89,19 +93,27 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   shown as before. Production mode (`NODE_ENV=production`) keeps its generic
   `Invalid parameters`.
 
-### Fixed
-
-- The CLI labels a failure before the request is sent as `Invalid input:`, not
-  `Generation failed:`. A missing or invalid input file used to read as a failed generation,
-  though nothing had reached the API (seen in the 2026-12-13 live battery; the behaviour dates
-  from 2.0).
-
 ### Deprecated
 
 - `generateFluxProFillFinetuned` / `--flux-fill-finetuned`. BFL retired
   `/v1/flux-pro-1.0-fill-finetuned` (notice of 2025-10-31, no migration path), and the endpoint
   is gone from the spec. It is kept so 2.x code compiles, and the CLI warns. Removal is for the
   next major (docs/DECISIONS.md #21).
+
+
+### Fixed
+
+- **The CLI's failure message now says what happened to the request.** Every failure used to
+  read `Generation failed:` unless its text began with `Invalid input`: a bad input file that
+  was never sent (seen in the 2026-12-13 live battery), a refusal from BFL, and, most costly, a
+  task that finished and was billed but whose download failed, which invited a paid re-run.
+  The label now follows where the run was: `Not sent:` (inputs, or the API method's own
+  checks), `Rejected by BFL:` (an HTTP error on submit), `Submit failed (BFL may or may not
+  have received it):` (network or timeout on submit), `Generation failed:` (the task failed,
+  no longer doubled when the message already says so), `Stopped waiting:` (the poll timed out;
+  the task may still finish and be billed), and `Generated but not saved:` (BFL finished; only
+  saving failed). The last two print the `bfl --get-result` command for the task. The batch
+  summary carries the same labels. The behaviour dated from 2.0.
 
 ## [2.0.2] - 2026-09-22
 

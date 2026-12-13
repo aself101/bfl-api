@@ -123,11 +123,15 @@ function describeKnownErrorDetail(detail: unknown): string | undefined {
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return undefined;
   const d = detail as Record<string, unknown>;
   if (d.code === 'safety_tolerance_not_approved') {
-    const requested = typeof d.requested_safety_tolerance === 'number' ? d.requested_safety_tolerance : '?';
-    const max = typeof d.maximum_approved_safety_tolerance === 'number' ? d.maximum_approved_safety_tolerance : '?';
+    const requested = d.requested_safety_tolerance;
+    const max = d.maximum_approved_safety_tolerance;
+    // Without both numbers the sentence says less than the raw detail: keep the JSON.
+    if (typeof requested !== 'number' || typeof max !== 'number') return undefined;
+    const raw = d.approved_category_levels;
     const levels =
-      d.approved_category_levels && typeof d.approved_category_levels === 'object'
-        ? Object.entries(d.approved_category_levels as Record<string, unknown>)
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? Object.entries(raw as Record<string, unknown>)
+            .filter(([, v]) => typeof v === 'number')
             .map(([k, v]) => `${k} ${String(v)}`)
             .join(', ')
         : '';
@@ -148,7 +152,7 @@ function describeKnownErrorDetail(detail: unknown): string | undefined {
 function assertFlux3Family(model: ModelEndpointKey, params: object): void {
   const errors = validateFlux3Family(model, params as Record<string, unknown>);
   if (errors.length > 0) {
-    throw new Error(`Invalid input: ${errors.join('; ')}`);
+    throw new BflValidationError(`Invalid input: ${errors.join('; ')}`);
   }
 }
 
@@ -167,6 +171,20 @@ function pick(params: object, keys: readonly string[]): Record<string, unknown> 
     out[key] = value;
   }
   return out;
+}
+
+/**
+ * A generation method refused its input before sending anything: a required
+ * field is missing, or a rule the schema states (paired width/height, image
+ * counts, start_frame vs references) is broken. Nothing reached BFL and
+ * nothing was billed. The message is unchanged from 2.0.x; only the class is new,
+ * so callers (and the CLI) can tell "not sent" from a failure at BFL.
+ */
+export class BflValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BflValidationError';
+  }
 }
 
 /**
@@ -502,7 +520,7 @@ export class BflAPI {
     params: FluxProUltraFinetunedParams
   ): Promise<SubmitResult> {
     if (!params.finetune_id) {
-      throw new Error('finetune_id is required for FLUX 1.1 [pro] Ultra finetune');
+      throw new BflValidationError('finetune_id is required for FLUX 1.1 [pro] Ultra finetune');
     }
 
     const payload = {
@@ -534,11 +552,11 @@ export class BflAPI {
    */
   async generateFluxProFill(params: FluxProFillParams): Promise<SubmitResult> {
     if (!params.image) {
-      throw new Error('image is required for FLUX.1 Fill [pro]');
+      throw new BflValidationError('image is required for FLUX.1 Fill [pro]');
     }
 
     if (!params.prompt) {
-      throw new Error('prompt is required for FLUX.1 Fill [pro]');
+      throw new BflValidationError('prompt is required for FLUX.1 Fill [pro]');
     }
 
     const payload = {
@@ -573,11 +591,11 @@ export class BflAPI {
    */
   async generateFluxProFillFinetuned(params: FluxProFillFinetunedParams): Promise<SubmitResult> {
     if (!params.finetune_id) {
-      throw new Error('finetune_id is required for FLUX.1 Fill [pro] finetune');
+      throw new BflValidationError('finetune_id is required for FLUX.1 Fill [pro] finetune');
     }
 
     if (!params.image) {
-      throw new Error('image is required for FLUX.1 Fill [pro] finetune');
+      throw new BflValidationError('image is required for FLUX.1 Fill [pro] finetune');
     }
 
     const payload = {
@@ -609,7 +627,7 @@ export class BflAPI {
    */
   async generateFluxProExpand(params: FluxProExpandParams): Promise<SubmitResult> {
     if (!params.image) {
-      throw new Error('image is required for FLUX.1 Expand [pro]');
+      throw new BflValidationError('image is required for FLUX.1 Expand [pro]');
     }
 
     const payload: Record<string, unknown> = {
@@ -824,7 +842,7 @@ export class BflAPI {
    */
   async deblurImage(params: FluxDeblurParams): Promise<SubmitResult> {
     if (!params.image) {
-      throw new Error('image is required for FLUX Deblur');
+      throw new BflValidationError('image is required for FLUX Deblur');
     }
 
     const payload = {
@@ -850,10 +868,10 @@ export class BflAPI {
    */
   async eraseImage(params: FluxEraseParams): Promise<SubmitResult> {
     if (!params.image) {
-      throw new Error('image is required for FLUX Erase');
+      throw new BflValidationError('image is required for FLUX Erase');
     }
     if (!params.mask) {
-      throw new Error('mask is required for FLUX Erase');
+      throw new BflValidationError('mask is required for FLUX Erase');
     }
 
     const payload = {
@@ -883,10 +901,10 @@ export class BflAPI {
    */
   async outpaintImage(params: FluxOutpaintParams): Promise<SubmitResult> {
     if (!params.input_image) {
-      throw new Error('input_image is required for FLUX Outpaint');
+      throw new BflValidationError('input_image is required for FLUX Outpaint');
     }
     if (params.width === undefined || params.height === undefined) {
-      throw new Error('width and height are required for FLUX Outpaint');
+      throw new BflValidationError('width and height are required for FLUX Outpaint');
     }
 
     // Strict schema (additionalProperties: false): send only what is declared.
@@ -916,13 +934,13 @@ export class BflAPI {
    */
   async virtualTryOn(params: FluxVtoParams): Promise<SubmitResult> {
     if (!params.person) {
-      throw new Error('person is required for FLUX Virtual Try-On');
+      throw new BflValidationError('person is required for FLUX Virtual Try-On');
     }
     if (!params.garment) {
-      throw new Error('garment is required for FLUX Virtual Try-On');
+      throw new BflValidationError('garment is required for FLUX Virtual Try-On');
     }
     if (!params.prompt) {
-      throw new Error('prompt is required for FLUX Virtual Try-On');
+      throw new BflValidationError('prompt is required for FLUX Virtual Try-On');
     }
 
     const payload = {
@@ -973,15 +991,15 @@ export class BflAPI {
       case 'i2v':
       case 'v2v': {
         if (!params.prompt) {
-          throw new Error(`prompt is required for FLUX 3 Video (${params.mode})`);
+          throw new BflValidationError(`prompt is required for FLUX 3 Video (${params.mode})`);
         }
         if (params.mode === 'i2v') {
           if (params.keyframes === undefined || (Array.isArray(params.keyframes) && params.keyframes.length === 0)) {
-            throw new Error('keyframes is required for FLUX 3 Video (i2v)');
+            throw new BflValidationError('keyframes is required for FLUX 3 Video (i2v)');
           }
         } else if (params.mode === 'v2v') {
           if (!params.start_video) {
-            throw new Error('start_video is required for FLUX 3 Video (v2v)');
+            throw new BflValidationError('start_video is required for FLUX 3 Video (v2v)');
           }
         }
         payload = pick(params, FLUX3_VIDEO_MODE_FIELDS[params.mode]);
@@ -989,14 +1007,14 @@ export class BflAPI {
       }
       case 'draft_enhance': {
         if (!params.draft_cache) {
-          throw new Error('draft_cache is required for FLUX 3 Video (draft_enhance)');
+          throw new BflValidationError('draft_cache is required for FLUX 3 Video (draft_enhance)');
         }
         payload = pick(params, FLUX3_VIDEO_MODE_FIELDS.draft_enhance);
         break;
       }
       default: {
         const unknown = (params as { mode?: unknown }).mode;
-        throw new Error(
+        throw new BflValidationError(
           `Unknown FLUX 3 Video mode: ${String(unknown)} (expected t2v, i2v, v2v or draft_enhance)`
         );
       }
@@ -1020,10 +1038,10 @@ export class BflAPI {
    */
   async editVideo(params: FluxVideoEditParams): Promise<SubmitResult> {
     if (!params.video) {
-      throw new Error('video is required for FLUX Video Edit');
+      throw new BflValidationError('video is required for FLUX Video Edit');
     }
     if (!params.prompt || !params.prompt.trim()) {
-      throw new Error('prompt is required for FLUX Video Edit');
+      throw new BflValidationError('prompt is required for FLUX Video Edit');
     }
 
     // Strict schema: only these four fields exist.
@@ -1052,7 +1070,7 @@ export class BflAPI {
    */
   async upscaleVideo(params: FluxVideoUpscaleParams): Promise<SubmitResult> {
     if (!params.input_video) {
-      throw new Error('input_video is required for FLUX Video Upscale');
+      throw new BflValidationError('input_video is required for FLUX Video Upscale');
     }
 
     const payload = {
@@ -1088,7 +1106,7 @@ export class BflAPI {
    */
   async generateFlux3Image(params: Flux3ImageParams): Promise<SubmitResult> {
     if (!params.prompt) {
-      throw new Error('prompt is required for FLUX 3 Image');
+      throw new BflValidationError('prompt is required for FLUX 3 Image');
     }
     assertFlux3Family('flux-3-image', params);
     return this._submitGeneration('flux-3-image', pick(params, MODEL_FIELDS['flux-3-image']));
@@ -1108,7 +1126,7 @@ export class BflAPI {
    */
   async generateFlux3ImageKlein(params: Flux3ImageKleinParams): Promise<SubmitResult> {
     if (!params.prompt) {
-      throw new Error('prompt is required for FLUX 3 Image Klein');
+      throw new BflValidationError('prompt is required for FLUX 3 Image Klein');
     }
     assertFlux3Family('flux-3-image-klein', params);
     return this._submitGeneration('flux-3-image-klein', pick(params, MODEL_FIELDS['flux-3-image-klein']));
@@ -1140,7 +1158,7 @@ export class BflAPI {
    */
   async generateFlux31Image(params: Flux31ImageParams): Promise<SubmitResult> {
     if (!params.prompt) {
-      throw new Error('prompt is required for FLUX 3.1 Image');
+      throw new BflValidationError('prompt is required for FLUX 3.1 Image');
     }
     assertFlux3Family('flux-3-1-image', params);
     return this._submitGeneration('flux-3-1-image', pick(params, MODEL_FIELDS['flux-3-1-image']));
@@ -1171,11 +1189,11 @@ export class BflAPI {
    */
   async generateFlux31Video(params: Flux31VideoParams): Promise<SubmitResult> {
     if (!params.prompt) {
-      throw new Error('prompt is required for FLUX 3.1 Video');
+      throw new BflValidationError('prompt is required for FLUX 3.1 Video');
     }
     const errors = validateFlux31VideoInputs(params);
     if (errors.length > 0) {
-      throw new Error(`Invalid input: ${errors.join('; ')}`);
+      throw new BflValidationError(`Invalid input: ${errors.join('; ')}`);
     }
     const payload = pick(params, MODEL_FIELDS['flux-3-1-video']);
     if (Array.isArray(params.references)) {

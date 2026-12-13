@@ -304,6 +304,27 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
       expect((err as { body?: unknown }).body).toEqual(body);
     });
 
+    it('falls back to the raw detail when the numbers it needs are missing', async () => {
+      httpCalls.post.mockRejectedValue({
+        response: {
+          status: 422,
+          data: { detail: { code: 'safety_tolerance_not_approved', maximum_approved_safety_tolerance: '4' } },
+        },
+        message: 'Request failed',
+      });
+      await expect(api.generateFlux3ImageKlein({ prompt: 'p' })).rejects.toThrow(
+        'Invalid parameters: {"code":"safety_tolerance_not_approved","maximum_approved_safety_tolerance":"4"}'
+      );
+    });
+
+    it('pre-request checks throw BflValidationError (nothing sent), with the 2.0 message', async () => {
+      const { BflValidationError } = await import('../src/api.js');
+      const err = await api.generateFlux3Video({ mode: 'i2v', prompt: 'p' } as never).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(BflValidationError);
+      expect((err as Error).message).toBe('keyframes is required for FLUX 3 Video (i2v)');
+      expect(httpCalls.post).not.toHaveBeenCalled();
+    });
+
     it('still shows any other structured 422 detail as JSON', async () => {
       httpCalls.post.mockRejectedValue({
         response: { status: 422, data: { detail: { code: 'something_else', field: 'x' } } },
