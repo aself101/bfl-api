@@ -37,10 +37,14 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
 - `audioToReferenceSource` in `bfl-api/utils`. It turns a local audio file into a typed data URI
   (wav, mp3, m4a, aac, ogg, flac; ≤20 MB) and passes a validated URL through.
 - `validateFlux3Family`, `validateFlux31VideoInputs` and `FLUX3_MAX_PIXELS` in `bfl-api/config`.
-- `BflValidationError`, thrown by every generation method's own checks before a request is
-  sent (a missing required field, a broken FLUX 3 / 3.1 rule). It extends `Error` and keeps the
-  2.0 messages, so code that matched on the text still works; `instanceof` now tells "not
-  sent" from a failure at BFL.
+- `BflValidationError`, thrown before a request is sent by every generation method's own
+  checks (a missing required field, a broken FLUX 3 / 3.1 rule) and by `getFinetuneDetails` /
+  `deleteFinetune` for a missing id. It extends `Error` and keeps the 2.0 messages, so code that
+  matched on the text still works; `instanceof` now tells "not sent" from a failure at BFL.
+  `err.name` changes from `'Error'` to `'BflValidationError'`.
+- `BflPollingUrlRefusedError`, thrown by `getResult` / `waitForResult` when the SDK refuses to
+  send the API key to a polling URL (2.0.2's same-message plain `Error`). `err.name` changes the
+  same way.
 - `validateModelParams` and the four new API methods check the FLUX 3 / 3.1 rules that span
   fields before a request is sent: paired `width`/`height`, pixel area (≤16,822,272;
   ≤4,194,304 on FLUX 3 Image with references; ≥250,000 and within 8:1 on 3.1), image counts
@@ -111,12 +115,14 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   any validation error, `Not sent:` for an input that could not be read, `Rejected by BFL:` for
   a 4xx on submit, `Submit failed (BFL may or may not have received it, and may bill it):` for a
   5xx, network failure or timeout on submit, `Generation failed:` for a failed task (no longer
-  doubled), `Lost track of the task:` for "Task not found" or a Ready result with no media URL,
-  `Stopped waiting:` for a poll timeout, and `Generated but not saved:` when only the download
-  failed. The last three print a shell-quoted `bfl --get-result` command for the task. The batch
+  doubled), `Lost track of the task:` for "Task not found", `Stopped waiting:` for a poll timeout or a
+  refused polling URL, and `Generated but not saved:` when the task finished but the media was
+  not downloaded (a Ready result with no media URL included). Where a command can help, the
+  message prints a shell-quoted `bfl --get-result` for the task. The batch
   summary carries the same labels. The behaviour dated from 2.0.
 - A draft cache or metadata file that cannot be written after the media is saved is now a
-  warning; the run succeeds and reports the saved file. It used to fail the run and leave the
+  warning (the draft-cache one prints the `--get-result` command, since its URL expires); the
+  run succeeds and reports the saved file. It used to fail the run and leave the
   saved file out of the summary.
 
 ## [2.0.2] - 2026-09-22

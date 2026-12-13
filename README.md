@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/bfl-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-549%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-552%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for the [Black Forest Labs API](https://docs.bfl.ml/) covering every
@@ -330,7 +330,9 @@ import type {
   WaitResultOptions, ValidationResult, Flux3VideoMode,
   BflApiOptions, ModelEndpointKey, ModelInfo, MediaKind, ModelConstraint,
 } from 'bfl-api';
-import { BflHttpError, BflNetworkError, BflTimeoutError, BflTaskError, BflValidationError } from 'bfl-api';
+import {
+  BflHttpError, BflNetworkError, BflTimeoutError, BflTaskError, BflValidationError, BflPollingUrlRefusedError,
+} from 'bfl-api';
 ```
 
 ### Subpath exports
@@ -421,7 +423,9 @@ one. A settled task failure throws `BflTaskError` and is never retried — retry
 the same answer. In `NODE_ENV=production` messages are sanitised to generic text.
 
 ```typescript
-import { BflHttpError, BflNetworkError, BflTimeoutError, BflTaskError, BflValidationError } from 'bfl-api';
+import {
+  BflHttpError, BflNetworkError, BflTimeoutError, BflTaskError, BflValidationError, BflPollingUrlRefusedError,
+} from 'bfl-api';
 ```
 
 Result URLs are signed and expire after about an hour — download promptly.
@@ -539,9 +543,9 @@ Publishing is manual: bump `version` in `package.json`, add a CHANGELOG entry, `
   (BFL may or may not have received it, and may bill it):`: a 5xx, network failure or timeout
   while submitting. `Generation failed:`: the task ran and failed (an error or moderation).
   `Lost track of the task:` or `Stopped waiting:`: the task may still exist, finish and be
-  billed. `Generated but not saved:`: BFL finished the task and only the download failed, so do
-  not re-run it. The last three print a `bfl --get-result …` command for the task; its result
-  URL lasts about an hour. If the media was saved but the draft cache or metadata file was not,
+  billed. `Generated but not saved:`: BFL finished (and billed) the task but the media was not
+  downloaded, so do not re-run it. Where it can help, the message prints a `bfl --get-result …`
+  command for the task; a result URL lasts about an hour. If the media was saved but the draft cache or metadata file was not,
   the run still succeeds and says what was not written.
 - **`Task not found` / 404 from `--get-result`** — tasks are regional; pass the `polling_url` from
   the submit response or the metadata file (`--polling-url`). Otherwise the id is wrong or the task

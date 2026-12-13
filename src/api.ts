@@ -174,16 +174,30 @@ function pick(params: object, keys: readonly string[]): Record<string, unknown> 
 }
 
 /**
- * A generation method refused its input before sending anything: a required
- * field is missing, or a rule the schema states (paired width/height, image
- * counts, start_frame vs references) is broken. Nothing reached BFL and
- * nothing was billed. The message is unchanged from 2.0.x; only the class is new,
- * so callers (and the CLI) can tell "not sent" from a failure at BFL.
+ * A method refused its input before sending anything: a required field is
+ * missing (generation methods, `getFinetuneDetails`, `deleteFinetune`), or a rule
+ * the schema states (paired width/height, image counts, start_frame vs
+ * references) is broken. Nothing reached BFL and nothing was billed. The message
+ * is unchanged from 2.0.x; only the class is new, so callers (and the CLI) can
+ * tell "not sent" from a failure at BFL.
  */
 export class BflValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'BflValidationError';
+  }
+}
+
+/**
+ * `getResult` / `waitForResult` refused to send the API key to a polling URL
+ * (not https, or not on bfl.ai or the configured baseUrl host). The task the URL
+ * names may exist and may be billed; this SDK will not poll it. Before 2.1 this
+ * was a plain Error with the same message.
+ */
+export class BflPollingUrlRefusedError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'BflPollingUrlRefusedError';
   }
 }
 
@@ -1298,14 +1312,14 @@ export class BflAPI {
     try {
       parsed = new URL(pollingUrl);
     } catch (error) {
-      throw new Error(`Refusing polling URL ${redactUrl(pollingUrl)}: not a valid URL`, { cause: error });
+      throw new BflPollingUrlRefusedError(`Refusing polling URL ${redactUrl(pollingUrl)}: not a valid URL`, { cause: error });
     }
     const host = parsed.hostname.toLowerCase();
     const baseHost = new URL(this.baseUrl).hostname.toLowerCase();
     const trusted =
       host === TRUSTED_POLLING_DOMAIN || host.endsWith(`.${TRUSTED_POLLING_DOMAIN}`) || host === baseHost;
     if (parsed.protocol !== 'https:' || !trusted) {
-      throw new Error(
+      throw new BflPollingUrlRefusedError(
         `Refusing to send the API key to polling URL ${redactUrl(pollingUrl)}: ` +
           `it must be https on ${TRUSTED_POLLING_DOMAIN} (or a subdomain) or ${baseHost}`
       );

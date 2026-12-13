@@ -18,7 +18,7 @@ import {
   formatFromUrl,
   failureMessage,
 } from '../src/cli-helpers.js';
-import { BflValidationError, BflTaskError, BflHttpError, BflNetworkError } from '../src/api.js';
+import { BflValidationError, BflTaskError, BflHttpError, BflNetworkError, BflPollingUrlRefusedError } from '../src/api.js';
 import { MODEL_KEYS } from '../src/config.js';
 
 describe('unsupportedParamKeys: what the CLI drops before recording or sending', () => {
@@ -205,7 +205,7 @@ describe('failureMessage: what a failure means for the user, by phase and error 
   it('submit: a 4xx is a refusal; a 5xx, network error or timeout may have created a billed task', () => {
     expect(failureMessage(new BflHttpError('Invalid parameters: x', 422), 'submit')).toBe('Rejected by BFL: Invalid parameters: x');
     for (const e of [new BflHttpError('Gateway timeout', 504), new BflNetworkError('ECONNREFUSED'), 'plain string']) {
-      expect(failureMessage(e, 'submit')).toMatch(/^Submit failed \(BFL may or may not have received it, and may bill it\): /);
+      expect(failureMessage(e, 'submit')).toMatch(/^Submit failed \(BFL may or may not have received it, and may bill it; check your BFL usage before retrying\): /);
     }
   });
 
@@ -216,13 +216,16 @@ describe('failureMessage: what a failure means for the user, by phase and error 
     );
   });
 
-  it('wait: "Task not found" and "Ready without media" say the task may still exist, with the command', () => {
+  it('wait: "Task not found" says the task may still exist, with the command', () => {
     expect(failureMessage(new BflTaskError('Task not found: task-1', 'Task not found', 'task-1'), 'wait', task)).toBe(
       `Lost track of the task: Task not found: task-1. It may still exist and be billed. ${hint}`
     );
-    expect(
-      failureMessage(new BflTaskError('BFL reported the task Ready but returned no media URL', 'Ready', 'task-1'), 'wait', task)
-    ).toMatch(/^Lost track of the task: BFL reported the task Ready/);
+  });
+
+  it('save: a Ready result with no media URL is a finished, billed task that was not saved', () => {
+    expect(failureMessage(new Error('BFL reported the task Ready but returned no media URL'), 'save', task)).toMatch(
+      /^Generated but not saved: BFL reported the task Ready but returned no media URL\. BFL finished the task/
+    );
   });
 
   it('wait: a poll timeout says the task may still finish, without doubling a period', () => {
@@ -234,10 +237,30 @@ describe('failureMessage: what a failure means for the user, by phase and error 
     );
   });
 
-  it('wait: a polling URL the SDK refused is not handed back in the hint', () => {
-    const m = failureMessage(new Error('Refusing to send the API key to polling URL https://evil.example/x: …'), 'wait', task);
-    expect(m).toContain("bfl --get-result 'task-1'");
-    expect(m).not.toContain('--polling-url');
+  it('wait: a refused polling URL (typed) points at the dashboard, offering no command that cannot work', () => {
+    const m = failureMessage(
+      new BflPollingUrlRefusedError('Refusing to send the API key to polling URL https://evil.example/x: it must be https on bfl.ai'),
+      'wait',
+      task
+    );
+    expect(m).toBe(
+      'Stopped waiting: Refusing to send the API key to polling URL https://evil.example/x: it must be https on bfl.ai. The task task-1 may still finish and be billed; check it in the BFL dashboard.'
+    );
+    expect(m).not.toContain('--get-result');
+  });
+
+  it('waitForResult passes the typed refusal through, so the CLI can label it', async () => {
+    const { BflAPI } = await import('../src/api.js');
+    const api = new BflAPI({ apiKey: 'test_api_key_for_unit_tests', logLevel: 'NONE' });
+    await expect(
+      api.waitForResult('t', { pollingUrl: 'https://evil.example/v1/get_result?id=t', timeout: 5, pollInterval: 1, showSpinner: false })
+    ).rejects.toBeInstanceOf(BflPollingUrlRefusedError);
+  });
+
+  it('getResult refuses an untrusted polling URL with the typed error', async () => {
+    const { BflAPI } = await import('../src/api.js');
+    const api = new BflAPI({ apiKey: 'test_api_key_for_unit_tests', logLevel: 'NONE' });
+    await expect(api.getResult('t', 'https://evil.example/v1/get_result?id=t')).rejects.toBeInstanceOf(BflPollingUrlRefusedError);
   });
 
   it('save: the task finished; only saving failed, not "Generation failed", which invites a paid re-run', () => {

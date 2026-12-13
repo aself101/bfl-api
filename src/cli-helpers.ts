@@ -8,7 +8,7 @@
 import { readFileSync } from 'fs';
 import path from 'path';
 import { MODEL_FIELDS, MODEL_CONSTRAINTS, FLUX3_VIDEO_MODE_FIELDS, FLUX31_BOUNDING_BOX_FIELDS } from './config.js';
-import { BflValidationError, BflTaskError } from './api.js';
+import { BflValidationError, BflTaskError, BflPollingUrlRefusedError } from './api.js';
 import { BflHttpError } from './http.js';
 import type { ModelEndpointKey, OutputFormat } from './types/index.js';
 
@@ -214,12 +214,15 @@ function shellQuote(v: string): string {
 
 /**
  * How to look the task up again. The polling URL comes from BFL's submit response,
- * so it is shell-quoted; it is left out when the failure was the SDK refusing it.
+ * so it is shell-quoted.
  */
-function recoverHint(task: FailedTask | undefined, withUrl = true): string {
-  if (!task?.id) return '';
-  const url = withUrl && task.pollingUrl ? ` --polling-url ${shellQuote(task.pollingUrl)}` : '';
-  return ` Check it with: bfl --get-result ${shellQuote(task.id)}${url}`;
+export function getResultCommand(task: FailedTask & { id: string }): string {
+  const url = task.pollingUrl ? ` --polling-url ${shellQuote(task.pollingUrl)}` : '';
+  return `bfl --get-result ${shellQuote(task.id)}${url}`;
+}
+
+function recoverHint(task: FailedTask | undefined): string {
+  return task?.id ? ` Check it with: ${getResultCommand({ ...task, id: task.id })}` : '';
 }
 
 /** `msg` as the first sentence of a longer message, without doubling its period. */
@@ -241,11 +244,13 @@ const INVALID = 'Invalid input: ';
  * - submit, BflHttpError 4xx: `Rejected by BFL:`. A 5xx, a network error or a
  *   timeout: BFL may have created (and may bill) the task, so it says so.
  * - wait, BflTaskError: `Generation failed:`, unless BFL lost the task ("Task not
- *   found") or reported Ready with nothing to download; those say the task may
- *   still exist and print the --get-result command.
+ *   found"), which may still exist; that prints the --get-result command.
+ * - wait, BflPollingUrlRefusedError: `Stopped waiting:`, pointing at the dashboard
+ *   (no command can poll a URL the SDK refuses).
  * - wait, anything else (poll timeout, polling errors): `Stopped waiting:`, the
  *   task may still finish and be billed.
- * - save: `Generated but not saved:`; only the media download or write failed.
+ * - save: `Generated but not saved:`; the task finished but the media was not
+ *   downloaded or written (including a Ready result with no media URL).
  */
 export function failureMessage(error: unknown, phase: GenerationPhase, task?: FailedTask): string {
   const msg = messageOf(error);
@@ -254,19 +259,23 @@ export function failureMessage(error: unknown, phase: GenerationPhase, task?: Fa
   }
   switch (phase) {
     case 'prepare':
-      return msg.startsWith('Invalid input') ? msg : `Not sent: ${msg}`;
+      return `Not sent: ${msg}`;
     case 'submit':
       if (error instanceof BflHttpError && error.status >= 400 && error.status < 500) return `Rejected by BFL: ${msg}`;
-      return `Submit failed (BFL may or may not have received it, and may bill it): ${msg}`;
+      return `Submit failed (BFL may or may not have received it, and may bill it; check your BFL usage before retrying): ${msg}`;
     case 'wait': {
       if (error instanceof BflTaskError) {
-        if (error.taskStatus === 'Task not found' || error.taskStatus === 'Ready') {
+        if (error.taskStatus === 'Task not found') {
           return `Lost track of the task: ${sentence(msg)} It may still exist and be billed.${recoverHint(task)}`;
         }
         return msg.startsWith('Generation failed') ? msg : `Generation failed: ${msg}`;
       }
-      const refused = msg.startsWith('Refusing');
-      return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed.${recoverHint(task, !refused)}`;
+      if (error instanceof BflPollingUrlRefusedError) {
+        // --get-result with this URL is refused the same way, and without it the
+        // global host cannot see a regional task: there is no command to offer.
+        return `Stopped waiting: ${sentence(msg)} The task${task?.id ? ` ${task.id}` : ''} may still finish and be billed; check it in the BFL dashboard.`;
+      }
+      return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed.${recoverHint(task)}`;
     }
     case 'save':
       return `Generated but not saved: ${sentence(msg)} BFL finished the task; its result URL lasts about an hour.${recoverHint(task)}`;

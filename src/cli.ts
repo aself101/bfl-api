@@ -26,7 +26,7 @@ import { Command } from 'commander';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { readFileSync } from 'fs';
-import { BflAPI, BflTaskError } from './api.js';
+import { BflAPI } from './api.js';
 import {
   imageToBase64,
   videoToBase64,
@@ -55,6 +55,7 @@ import {
   parseBoundingBoxes,
   formatFromUrl,
   failureMessage,
+  getResultCommand,
 } from './cli-helpers.js';
 import type { GenerationPhase, FailedTask } from './cli-helpers.js';
 import type {
@@ -953,13 +954,11 @@ async function generate(
       showSpinner: true,
     });
 
-    // Ready with nothing to download is the task's failure, not a save failure.
-    if (!result.result?.sample) {
-      throw new BflTaskError('BFL reported the task Ready but returned no media URL', 'Ready', task.id);
-    }
-
     // Save result: from here on the task is done (and billed)
     phase = 'save';
+    if (!result.result?.sample) {
+      throw new Error('BFL reported the task Ready but returned no media URL');
+    }
     const outputDir = options.outputDir || getOutputDir();
     const modelDir = path.join(outputDir, model);
     await ensureDirectory(modelDir);
@@ -999,7 +998,11 @@ async function generate(
         draftCachePath = target;
         logger.info(`Draft cache saved: ${draftCachePath} (use with --video-mode draft_enhance --draft-cache)`);
       } catch (error) {
-        logger.warn(`Saved ${outputPath}, but the draft cache was not saved: ${(error as Error).message}`);
+        // draft_enhance needs this file; its URL is signed and expires.
+        logger.warn(
+          `Saved ${outputPath}, but the draft cache was not saved: ${(error as Error).message}. ` +
+            `Its URL lasts about an hour; fetch it with: ${getResultCommand({ id: task.id, pollingUrl: task.polling_url })}`
+        );
       }
     }
 
