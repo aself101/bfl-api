@@ -104,16 +104,20 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
 ### Fixed
 
 - **The CLI's failure message now says what happened to the request.** Every failure used to
-  read `Generation failed:` unless its text began with `Invalid input`: a bad input file that
-  was never sent (seen in the 2026-12-13 live battery), a refusal from BFL, and, most costly, a
-  task that finished and was billed but whose download failed, which invited a paid re-run.
-  The label now follows where the run was: `Not sent:` (inputs, or the API method's own
-  checks), `Rejected by BFL:` (an HTTP error on submit), `Submit failed (BFL may or may not
-  have received it):` (network or timeout on submit), `Generation failed:` (the task failed,
-  no longer doubled when the message already says so), `Stopped waiting:` (the poll timed out;
-  the task may still finish and be billed), and `Generated but not saved:` (BFL finished; only
-  saving failed). The last two print the `bfl --get-result` command for the task. The batch
+  read `Generation failed:` unless its text began with `Invalid input`. That covered a bad input
+  file that was never sent (seen in the 2026-12-13 live battery), a refusal from BFL, and, most
+  costly, a task that finished and was billed but whose download failed, which invited a paid
+  re-run. The label now follows where the run was and the error's type: `Invalid input:` for
+  any validation error, `Not sent:` for an input that could not be read, `Rejected by BFL:` for
+  a 4xx on submit, `Submit failed (BFL may or may not have received it, and may bill it):` for a
+  5xx, network failure or timeout on submit, `Generation failed:` for a failed task (no longer
+  doubled), `Lost track of the task:` for "Task not found" or a Ready result with no media URL,
+  `Stopped waiting:` for a poll timeout, and `Generated but not saved:` when only the download
+  failed. The last three print a shell-quoted `bfl --get-result` command for the task. The batch
   summary carries the same labels. The behaviour dated from 2.0.
+- A draft cache or metadata file that cannot be written after the media is saved is now a
+  warning; the run succeeds and reports the saved file. It used to fail the run and leave the
+  saved file out of the summary.
 
 ## [2.0.2] - 2026-09-22
 

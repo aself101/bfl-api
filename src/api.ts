@@ -1521,7 +1521,7 @@ export class BflAPI {
   async getFinetuneDetails(finetuneId: string): Promise<FinetuneDetailsResult> {
     this._verifyApiKey();
     if (!finetuneId) {
-      throw new Error('finetuneId is required');
+      throw new BflValidationError('finetuneId is required');
     }
 
     try {
@@ -1550,7 +1550,7 @@ export class BflAPI {
   async deleteFinetune(finetuneId: string): Promise<DeleteFinetuneResult> {
     this._verifyApiKey();
     if (!finetuneId) {
-      throw new Error('finetuneId is required');
+      throw new BflValidationError('finetuneId is required');
     }
 
     try {

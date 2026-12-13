@@ -26,7 +26,7 @@ import { Command } from 'commander';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { readFileSync } from 'fs';
-import { BflAPI } from './api.js';
+import { BflAPI, BflTaskError } from './api.js';
 import {
   imageToBase64,
   videoToBase64,
@@ -953,6 +953,11 @@ async function generate(
       showSpinner: true,
     });
 
+    // Ready with nothing to download is the task's failure, not a save failure.
+    if (!result.result?.sample) {
+      throw new BflTaskError('BFL reported the task Ready but returned no media URL', 'Ready', task.id);
+    }
+
     // Save result: from here on the task is done (and billed)
     phase = 'save';
     const outputDir = options.outputDir || getOutputDir();
@@ -972,25 +977,30 @@ async function generate(
     const outputPath = path.join(modelDir, outputFilename);
 
     // Download media
-    if (!result.result?.sample) {
-      throw new Error('No media URL in result');
-    }
+    const mediaUrl = result.result.sample;
     logger.info(`Downloading generated ${info.media}...`);
     if (info.media === 'video') {
-      await downloadVideo(result.result.sample, outputPath);
+      await downloadVideo(mediaUrl, outputPath);
     } else {
-      await downloadImage(result.result.sample, outputPath);
+      await downloadImage(mediaUrl, outputPath);
     }
     logger.info(`Saved: ${outputPath}`);
 
     // A draft render also returns a draft_cache bundle; save it beside the video so it can be
     // passed back to --video-mode draft_enhance after the signed URL has expired.
+    // The media is on disk from here: a failure in the extras below is a warning,
+    // not a failed generation (the output exists and the run reports it).
     let draftCachePath: string | undefined;
     if (result.result.draft_cache) {
-      draftCachePath = outputPath.replace(/\.[a-z0-9]+$/, '.draft.bin');
-      logger.info('Downloading draft cache...');
-      await downloadVideo(result.result.draft_cache, draftCachePath);
-      logger.info(`Draft cache saved: ${draftCachePath} (use with --video-mode draft_enhance --draft-cache)`);
+      const target = outputPath.replace(/\.[a-z0-9]+$/, '.draft.bin');
+      try {
+        logger.info('Downloading draft cache...');
+        await downloadVideo(result.result.draft_cache, target);
+        draftCachePath = target;
+        logger.info(`Draft cache saved: ${draftCachePath} (use with --video-mode draft_enhance --draft-cache)`);
+      } catch (error) {
+        logger.warn(`Saved ${outputPath}, but the draft cache was not saved: ${(error as Error).message}`);
+      }
     }
 
     // Save metadata
@@ -1004,15 +1014,21 @@ async function generate(
       parameters: JSON.parse(summarizeParams(params)) as Record<string, unknown>,
       result: {
         status: result.status,
-        media_url: result.result.sample,
+        media_url: mediaUrl,
         draft_cache_url: result.result.draft_cache,
         draft_cache_path: draftCachePath,
         output_path: outputPath,
         cost: result.cost ?? task.cost,
       },
     };
-    await writeToFile(metadata, metadataPath, 'json');
-    logger.info(`Metadata saved: ${metadataPath}`);
+    let savedMetadataPath: string | undefined;
+    try {
+      await writeToFile(metadata, metadataPath, 'json');
+      savedMetadataPath = metadataPath;
+      logger.info(`Metadata saved: ${metadataPath}`);
+    } catch (error) {
+      logger.warn(`Saved ${outputPath}, but the metadata file was not written: ${(error as Error).message}`);
+    }
 
     logger.info('='.repeat(60));
     logger.info(`${batchPrefix}Generation complete!`);
@@ -1022,7 +1038,7 @@ async function generate(
       success: true,
       taskId: task.id,
       outputPath,
-      metadataPath,
+      metadataPath: savedMetadataPath,
       metadata,
     };
   } catch (error) {

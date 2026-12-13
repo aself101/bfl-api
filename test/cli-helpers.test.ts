@@ -182,22 +182,31 @@ describe('round-3 review fixes', () => {
 
 describe('failureMessage: what a failure means for the user, by phase and error type', () => {
   const task = { id: 'task-1', pollingUrl: 'https://api.us10.bfl.ai/v1/get_result?id=task-1' };
+  const hint = "Check it with: bfl --get-result 'task-1' --polling-url 'https://api.us10.bfl.ai/v1/get_result?id=task-1'";
 
-  it('prepare: nothing was sent', () => {
+  it('validation errors read "Invalid input:" once, from any layer, in any phase', () => {
+    expect(failureMessage(new BflValidationError('keyframes is required for FLUX 3 Video (i2v)'), 'submit')).toBe(
+      'Invalid input: keyframes is required for FLUX 3 Video (i2v)'
+    );
+    expect(failureMessage(new BflValidationError('Invalid input: width and height must be set together'), 'submit')).toBe(
+      'Invalid input: width and height must be set together'
+    );
+    expect(failureMessage(new Error('Invalid input:\n  - steps must be between 1 and 16'), 'prepare')).toBe(
+      'Invalid input:\n  - steps must be between 1 and 16'
+    );
+  });
+
+  it('prepare, other failures (reading or downloading an input): nothing was sent', () => {
     expect(failureMessage(new Error('File does not appear to be a valid image (PNG, JPEG, WebP, or GIF): ./tone.wav'), 'prepare')).toBe(
       'Not sent: File does not appear to be a valid image (PNG, JPEG, WebP, or GIF): ./tone.wav'
     );
-    expect(failureMessage(new Error("Failed to download image from 'https://x/a.png': ECONNRESET"), 'prepare')).toMatch(/^Not sent: /);
   });
 
-  it("submit: the API's own pre-request checks are not sent; an HTTP error is BFL's refusal; a network error is unknown", () => {
-    expect(failureMessage(new BflValidationError('keyframes is required for FLUX 3 Video (i2v)'), 'submit')).toBe(
-      'Not sent: keyframes is required for FLUX 3 Video (i2v)'
-    );
+  it('submit: a 4xx is a refusal; a 5xx, network error or timeout may have created a billed task', () => {
     expect(failureMessage(new BflHttpError('Invalid parameters: x', 422), 'submit')).toBe('Rejected by BFL: Invalid parameters: x');
-    expect(failureMessage(new BflNetworkError('ECONNREFUSED'), 'submit')).toBe(
-      'Submit failed (BFL may or may not have received it): ECONNREFUSED'
-    );
+    for (const e of [new BflHttpError('Gateway timeout', 504), new BflNetworkError('ECONNREFUSED'), 'plain string']) {
+      expect(failureMessage(e, 'submit')).toMatch(/^Submit failed \(BFL may or may not have received it, and may bill it\): /);
+    }
   });
 
   it('wait: a task error is a generation failure, labelled once', () => {
@@ -207,28 +216,47 @@ describe('failureMessage: what a failure means for the user, by phase and error 
     );
   });
 
-  it('wait: a poll timeout says the task may still finish, with the command to check it', () => {
+  it('wait: "Task not found" and "Ready without media" say the task may still exist, with the command', () => {
+    expect(failureMessage(new BflTaskError('Task not found: task-1', 'Task not found', 'task-1'), 'wait', task)).toBe(
+      `Lost track of the task: Task not found: task-1. It may still exist and be billed. ${hint}`
+    );
+    expect(
+      failureMessage(new BflTaskError('BFL reported the task Ready but returned no media URL', 'Ready', 'task-1'), 'wait', task)
+    ).toMatch(/^Lost track of the task: BFL reported the task Ready/);
+  });
+
+  it('wait: a poll timeout says the task may still finish, without doubling a period', () => {
     expect(failureMessage(new Error('Timeout after 300 seconds'), 'wait', task)).toBe(
-      "Stopped waiting: Timeout after 300 seconds. The task may still finish and be billed. Check it with: bfl --get-result task-1 --polling-url 'https://api.us10.bfl.ai/v1/get_result?id=task-1'"
+      `Stopped waiting: Timeout after 300 seconds. The task may still finish and be billed. ${hint}`
+    );
+    expect(failureMessage(new Error('Authentication failed. Please check your API key.'), 'wait', task)).toContain(
+      'Please check your API key. The task'
     );
   });
 
-  it('save: the task finished; only saving failed — not "Generation failed", which invites a paid re-run', () => {
-    const m = failureMessage(new Error('ENOSPC: no space left on device'), 'save', task);
-    expect(m).toMatch(/^Generated but not saved: ENOSPC/);
-    expect(m).toContain('bfl --get-result task-1');
-    expect(m).not.toContain('Generation failed');
+  it('wait: a polling URL the SDK refused is not handed back in the hint', () => {
+    const m = failureMessage(new Error('Refusing to send the API key to polling URL https://evil.example/x: …'), 'wait', task);
+    expect(m).toContain("bfl --get-result 'task-1'");
+    expect(m).not.toContain('--polling-url');
   });
 
-  it('leaves a message that already says Invalid input alone, in any phase', () => {
-    expect(failureMessage(new Error('Invalid input: x'), 'prepare')).toBe('Invalid input: x');
-    expect(failureMessage(new BflValidationError('Invalid input: width and height must be set together'), 'submit')).toBe(
-      'Invalid input: width and height must be set together'
+  it('save: the task finished; only saving failed, not "Generation failed", which invites a paid re-run', () => {
+    expect(failureMessage(new Error('ENOSPC: no space left on device'), 'save', task)).toBe(
+      `Generated but not saved: ENOSPC: no space left on device. BFL finished the task; its result URL lasts about an hour. ${hint}`
     );
+  });
+
+  it('shell-quotes the polling URL: a POSIX shell reads the argument back unchanged', async () => {
+    const { spawnSync } = await import('node:child_process');
+    // If quoting broke, the payload only prints a marker: the check fails without side effects.
+    const hostile = "https://a/b?id=x'; printf INJECTED ;'";
+    const m = failureMessage(new Error('x'), 'save', { id: 't', pollingUrl: hostile });
+    const arg = m.slice(m.indexOf('--polling-url ') + '--polling-url '.length);
+    const r = spawnSync('sh', ['-c', `printf %s ${arg}`], { encoding: 'utf8' });
+    expect(r.stdout).toBe(hostile);
   });
 
   it('survives a thrown non-Error', () => {
-    expect(failureMessage('plain string', 'submit')).toBe('Submit failed (BFL may or may not have received it): plain string');
     expect(failureMessage(undefined, 'prepare')).toBe('Not sent: unknown error');
     expect(failureMessage({ message: 'shaped' }, 'prepare')).toBe('Not sent: shaped');
   });
@@ -237,20 +265,28 @@ describe('failureMessage: what a failure means for the user, by phase and error 
 describe('the CLI wires the prepare phase (runs src/cli.ts)', () => {
   it('reports an invalid local input file as Not sent, with no request', async () => {
     const { spawnSync } = await import('node:child_process');
-    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
     const os = await import('node:os');
     const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
     const dir = mkdtempSync(path.join(os.tmpdir(), 'bfl-cli-'));
-    const notImage = path.join(dir, 'tone.wav');
-    writeFileSync(notImage, 'RIFF0000WAVE');
-    const r = spawnSync(
-      process.execPath,
-      ['--import', 'tsx', 'src/cli.ts', '--flux-3-1-video', '--prompt', 'x', '--start-frame', notImage, '--output-dir', dir],
-      { encoding: 'utf8', env: { ...process.env, BFL_API_KEY: 'dummy_key_for_cli_test' }, cwd: process.cwd(), timeout: 60000 }
-    );
-    const out = `${r.stdout}${r.stderr}`;
-    expect(out).toContain('Not sent: File does not appear to be a valid image');
-    expect(out).not.toContain('Generation failed');
-    expect(out).not.toContain('Submitting generation request');
+    try {
+      const notImage = path.join(dir, 'tone.wav');
+      writeFileSync(notImage, 'RIFF0000WAVE');
+      // The key is a dummy: if prepare-phase validation ever regressed, the request this
+      // would send cannot authenticate, so the test cannot bill anything.
+      const r = spawnSync(
+        process.execPath,
+        ['--import', 'tsx', path.join(repo, 'src/cli.ts'), '--flux-3-1-video', '--prompt', 'x', '--start-frame', notImage, '--output-dir', dir],
+        { encoding: 'utf8', env: { ...process.env, BFL_API_KEY: 'dummy_key_for_cli_test' }, cwd: repo, timeout: 60000 }
+      );
+      const out = `${r.stdout}${r.stderr}`;
+      expect(out).toContain('Not sent: File does not appear to be a valid image');
+      expect(out).not.toContain('Generation failed');
+      expect(out).not.toContain('Submitting generation request');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 60000);
 });

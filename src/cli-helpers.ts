@@ -207,42 +207,68 @@ function messageOf(error: unknown): string {
   return String(error ?? 'unknown error');
 }
 
-/** How to look the task up again (the polling URL carries no secret: it is the task's own URL). */
-function recoverHint(task?: FailedTask): string {
-  if (!task?.id) return '';
-  const url = task.pollingUrl ? ` --polling-url '${task.pollingUrl}'` : '';
-  return ` Check it with: bfl --get-result ${task.id}${url}`;
+/** Quote a string for a POSIX shell command line. */
+function shellQuote(v: string): string {
+  return `'${v.replace(/'/g, `'\\''`)}'`;
 }
+
+/**
+ * How to look the task up again. The polling URL comes from BFL's submit response,
+ * so it is shell-quoted; it is left out when the failure was the SDK refusing it.
+ */
+function recoverHint(task: FailedTask | undefined, withUrl = true): string {
+  if (!task?.id) return '';
+  const url = withUrl && task.pollingUrl ? ` --polling-url ${shellQuote(task.pollingUrl)}` : '';
+  return ` Check it with: bfl --get-result ${shellQuote(task.id)}${url}`;
+}
+
+/** `msg` as the first sentence of a longer message, without doubling its period. */
+function sentence(msg: string): string {
+  return /[.!?]$/.test(msg) ? msg : `${msg}.`;
+}
+
+/** Labels that mean "nothing reached BFL". */
+const INVALID = 'Invalid input: ';
 
 /**
  * A failed generation's message, labelled by what it means for the user: was
  * anything sent, did BFL refuse it, did the task fail, or did it succeed (and get
- * billed) without being saved. The label follows the phase and the error's type,
- * not its wording, except that a message already saying "Invalid input" or
- * "Generation failed" is not labelled twice.
+ * billed) without being saved. The label follows the phase and the error's type.
  *
- * - prepare, or a BflValidationError at submit: nothing reached BFL ("Not sent").
- * - submit, BflHttpError: BFL answered and refused ("Rejected by BFL").
- * - submit, anything else (network, timeout): it may or may not have arrived.
- * - wait, BflTaskError: the task ran and failed ("Generation failed").
- * - wait, anything else (poll timeout, polling errors): we stopped waiting; the
+ * - A validation error (BflValidationError, or the CLI's own checks, whose
+ *   messages already begin "Invalid input"): `Invalid input:`, once, in any phase.
+ * - prepare, anything else (reading or downloading an input): `Not sent:`.
+ * - submit, BflHttpError 4xx: `Rejected by BFL:`. A 5xx, a network error or a
+ *   timeout: BFL may have created (and may bill) the task, so it says so.
+ * - wait, BflTaskError: `Generation failed:`, unless BFL lost the task ("Task not
+ *   found") or reported Ready with nothing to download; those say the task may
+ *   still exist and print the --get-result command.
+ * - wait, anything else (poll timeout, polling errors): `Stopped waiting:`, the
  *   task may still finish and be billed.
- * - save: the task finished and was billed; only the download or write failed.
+ * - save: `Generated but not saved:`; only the media download or write failed.
  */
 export function failureMessage(error: unknown, phase: GenerationPhase, task?: FailedTask): string {
   const msg = messageOf(error);
-  if (msg.startsWith('Invalid input')) return msg;
+  if (error instanceof BflValidationError || (phase === 'prepare' && msg.startsWith('Invalid input'))) {
+    return msg.startsWith('Invalid input') ? msg : `${INVALID}${msg}`;
+  }
   switch (phase) {
     case 'prepare':
-      return `Not sent: ${msg}`;
+      return msg.startsWith('Invalid input') ? msg : `Not sent: ${msg}`;
     case 'submit':
-      if (error instanceof BflValidationError) return `Not sent: ${msg}`;
-      if (error instanceof BflHttpError) return `Rejected by BFL: ${msg}`;
-      return `Submit failed (BFL may or may not have received it): ${msg}`;
-    case 'wait':
-      if (error instanceof BflTaskError) return msg.startsWith('Generation failed') ? msg : `Generation failed: ${msg}`;
-      return `Stopped waiting: ${msg}. The task may still finish and be billed.${recoverHint(task)}`;
+      if (error instanceof BflHttpError && error.status >= 400 && error.status < 500) return `Rejected by BFL: ${msg}`;
+      return `Submit failed (BFL may or may not have received it, and may bill it): ${msg}`;
+    case 'wait': {
+      if (error instanceof BflTaskError) {
+        if (error.taskStatus === 'Task not found' || error.taskStatus === 'Ready') {
+          return `Lost track of the task: ${sentence(msg)} It may still exist and be billed.${recoverHint(task)}`;
+        }
+        return msg.startsWith('Generation failed') ? msg : `Generation failed: ${msg}`;
+      }
+      const refused = msg.startsWith('Refusing');
+      return `Stopped waiting: ${sentence(msg)} The task may still finish and be billed.${recoverHint(task, !refused)}`;
+    }
     case 'save':
-      return `Generated but not saved: ${msg}. BFL finished the task; its result URL lasts about an hour.${recoverHint(task)}`;
+      return `Generated but not saved: ${sentence(msg)} BFL finished the task; its result URL lasts about an hour.${recoverHint(task)}`;
   }
 }

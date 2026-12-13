@@ -317,6 +317,12 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
       );
     });
 
+    it('the finetune utilities throw BflValidationError for a missing id', async () => {
+      const { BflValidationError } = await import('../src/api.js');
+      await expect(api.deleteFinetune('')).rejects.toBeInstanceOf(BflValidationError);
+      await expect(api.getFinetuneDetails('')).rejects.toBeInstanceOf(BflValidationError);
+    });
+
     it('pre-request checks throw BflValidationError (nothing sent), with the 2.0 message', async () => {
       const { BflValidationError } = await import('../src/api.js');
       const err = await api.generateFlux3Video({ mode: 'i2v', prompt: 'p' } as never).catch((e: Error) => e);
