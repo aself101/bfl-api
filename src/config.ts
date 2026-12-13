@@ -545,10 +545,27 @@ interface ValidationParams {
  * per-field table cannot express. Each comes from the schema's own description
  * (2026-12-13 spec); the server enforces them too, this only saves the round trip.
  */
-const FLUX3_FAMILY_RULES: Record<string, { maxImages: number; maxImagesWithMask?: number; minPixels?: number; maxPixelsWithImages?: number; maxAspect?: number }> = {
-  'flux-3-image': { maxImages: 10, maxPixelsWithImages: 4194304 },
+const FLUX3_FAMILY_RULES: Record<
+  string,
+  {
+    maxImages: number;
+    maxImagesWithMask?: number;
+    minPixels?: number;
+    maxPixelsWithImages?: number;
+    maxAspect?: number;
+    /** `field: value` presets that read the first image, so need one */
+    needsImages?: Array<[string, string]>;
+  }
+> = {
+  'flux-3-image': { maxImages: 10, maxPixelsWithImages: 4194304, needsImages: [['resolution', 'match_input']] },
   'flux-3-image-klein': { maxImages: 10 },
-  'flux-3-1-image': { maxImages: 10, maxImagesWithMask: 9, minPixels: 250000, maxAspect: 8 },
+  'flux-3-1-image': {
+    maxImages: 10,
+    maxImagesWithMask: 9,
+    minPixels: 250000,
+    maxAspect: 8,
+    needsImages: [['resolution', 'match_first_image'], ['aspect_ratio', 'match_first_image']],
+  },
 };
 
 /**
@@ -584,12 +601,19 @@ export function validateFlux31VideoInputs(params: { start_frame?: unknown; refer
   return errors;
 }
 
-function validateFlux3Family(model: string, params: ValidationParams): string[] {
+/**
+ * Check the FLUX 3 / 3.1 image rules that span fields. Returns the errors; a model
+ * without rules returns none. Exported so the API methods enforce the same rules
+ * as `validateModelParams` (the CLI path).
+ */
+export function validateFlux3Family(model: string, params: ValidationParams): string[] {
   const errors: string[] = [];
   const rule = FLUX3_FAMILY_RULES[model];
-  const images = params.images === undefined || params.images === null
-    ? []
-    : Array.isArray(params.images) ? params.images : [params.images];
+  if (!rule) return errors;
+  // '' and null are dropped from the payload by pick(), so they are not images.
+  const images = (Array.isArray(params.images) ? params.images : [params.images]).filter(
+    (i) => i !== undefined && i !== null && i !== ''
+  );
   const hasMask = params.mask !== undefined && params.mask !== null && params.mask !== '';
   const maxImages = hasMask && rule.maxImagesWithMask !== undefined ? rule.maxImagesWithMask : rule.maxImages;
   if (images.length > maxImages) {
@@ -597,6 +621,11 @@ function validateFlux3Family(model: string, params: ValidationParams): string[] 
   }
   if (hasMask && images.length === 0) {
     errors.push(`mask needs at least one image for ${model}: it masks image 1`);
+  }
+  for (const [field, value] of rule.needsImages ?? []) {
+    if (params[field] === value && images.length === 0) {
+      errors.push(`${field} '${value}' needs at least one image for ${model}`);
+    }
   }
 
   const hasW = typeof params.width === 'number';

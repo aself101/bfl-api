@@ -36,11 +36,13 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   `--resolution` now also takes the image tiers.
 - `audioToReferenceSource` in `bfl-api/utils`. It turns a local audio file into a typed data URI
   (wav, mp3, m4a, aac, ogg, flac; ≤20 MB) and passes a validated URL through.
-- `validateFlux31VideoInputs` and `FLUX3_MAX_PIXELS` in `bfl-api/config`.
-- `validateModelParams` checks the FLUX 3 / 3.1 rules that span fields before a request is
-  sent: paired `width`/`height`, pixel area (≤16,822,272; ≤4,194,304 on FLUX 3 Image with
-  references; ≥250,000 and within 8:1 on 3.1), image counts (≤10, ≤9 with a mask), and
-  `start_frame` against `references`.
+- `validateFlux3Family`, `validateFlux31VideoInputs` and `FLUX3_MAX_PIXELS` in `bfl-api/config`.
+- `validateModelParams` and the four new API methods check the FLUX 3 / 3.1 rules that span
+  fields before a request is sent: paired `width`/`height`, pixel area (≤16,822,272;
+  ≤4,194,304 on FLUX 3 Image with references; ≥250,000 and within 8:1 on 3.1), image counts
+  (≤10, ≤9 with a mask), a mask or a `match_input` / `match_first_image` preset with no image,
+  and `start_frame` against `references`. The checks are exported as `validateFlux3Family` and
+  `validateFlux31VideoInputs`.
 - The spec drift check fails on any spec path the wrapper neither wraps nor lists in
   `NOT_WRAPPED` with a reason. It had passed for ten weeks while the four new endpoints sat in
   the spec. `--control` seeds a new path and a tightened cap to prove both are caught
@@ -58,6 +60,14 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   `FluxProUltraFinetunedParams` accepts it.
 - The CLI names a FLUX 3 Image file from the result URL's extension, since that schema has no
   `output_format`. The fallback is `.jpg`.
+- **The CLI warns about, and removes, any parameter the chosen model's schema does not declare**
+  before the dry-run line, the request and the metadata file. Before, the API method dropped it
+  silently while the dry-run line and metadata still recorded it: `--seed 7` on a model with no
+  seed was written down as if it had been sent, and `--webhook-url` on a model with no webhook
+  fields left the user waiting for a webhook while the CLI polled. `--fast` and `--grounding`
+  likewise warn on models that do not take them.
+- `--bounding-boxes` accepts a single box object as well as an array. A value that is neither
+  inline JSON nor a readable file is reported as invalid input, not as a failed generation.
 - The CLI records a bounding box's `desc` whole in the dry-run line and the metadata file, as it
   does `prompt`. Under the length rule a description over 120 characters would have been
   recorded as `<base64 …>`.

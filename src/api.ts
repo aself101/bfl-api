@@ -28,6 +28,7 @@ import {
   FLUX3_VIDEO_MODE_FIELDS,
   MAX_RETRIES,
   validateFlux31VideoInputs,
+  validateFlux3Family,
 } from './config.js';
 import {
   requestJson,
@@ -113,21 +114,22 @@ function isTaskResultBody(body: unknown): body is TaskResult {
 }
 
 /**
+ * The FLUX 3 / 3.1 rules that span fields (paired width/height, pixel area, image
+ * counts, mask needs images, input-dependent presets), checked before submit the
+ * same way the CLI checks them. The schemas are strict; this saves the round trip.
+ */
+function assertFlux3Family(model: ModelEndpointKey, params: object, label: string): void {
+  const errors = validateFlux3Family(model, params as Record<string, unknown>);
+  if (errors.length > 0) {
+    throw new Error(`Invalid input for ${label}: ${errors.join('; ')}`);
+  }
+}
+
+/**
  * Copy the given keys from `params` into a payload, skipping undefined / null.
  * Booleans and 0 are kept. Empty strings are kept for `prompt` (some endpoints
  * take '' as "neutral"), dropped elsewhere.
  */
-/**
- * FLUX 3 / 3.1 take exact `width` and `height` only as a pair.
- */
-function assertPairedDimensions(params: { width?: number | null; height?: number | null }, label: string): void {
-  const hasW = params.width !== undefined && params.width !== null;
-  const hasH = params.height !== undefined && params.height !== null;
-  if (hasW !== hasH) {
-    throw new Error(`width and height must be set together for ${label}`);
-  }
-}
-
 function pick(params: object, keys: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const source = params as Record<string, unknown>;
@@ -1058,7 +1060,7 @@ export class BflAPI {
     if (!params.prompt) {
       throw new Error('prompt is required for FLUX 3 Image');
     }
-    assertPairedDimensions(params, 'FLUX 3 Image');
+    assertFlux3Family('flux-3-image', params, 'FLUX 3 Image');
     return this._submitGeneration('flux-3-image', pick(params, MODEL_FIELDS['flux-3-image']));
   }
 
@@ -1078,7 +1080,7 @@ export class BflAPI {
     if (!params.prompt) {
       throw new Error('prompt is required for FLUX 3 Image Klein');
     }
-    assertPairedDimensions(params, 'FLUX 3 Image Klein');
+    assertFlux3Family('flux-3-image-klein', params, 'FLUX 3 Image Klein');
     return this._submitGeneration('flux-3-image-klein', pick(params, MODEL_FIELDS['flux-3-image-klein']));
   }
 
@@ -1110,10 +1112,7 @@ export class BflAPI {
     if (!params.prompt) {
       throw new Error('prompt is required for FLUX 3.1 Image');
     }
-    assertPairedDimensions(params, 'FLUX 3.1 Image');
-    if (params.mask && (params.images === undefined || params.images === null || (Array.isArray(params.images) && params.images.length === 0))) {
-      throw new Error('mask needs images for FLUX 3.1 Image: it masks the first image');
-    }
+    assertFlux3Family('flux-3-1-image', params, 'FLUX 3.1 Image');
     return this._submitGeneration('flux-3-1-image', pick(params, MODEL_FIELDS['flux-3-1-image']));
   }
 

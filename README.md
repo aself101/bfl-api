@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/bfl-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-507%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-509%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for the [Black Forest Labs API](https://docs.bfl.ml/) covering every
@@ -245,7 +245,8 @@ exact payload with base64 elided), `--log-level`, `--api-key`.
 `--delete-finetune <id> --yes`, `--get-result <task id> [--polling-url <url>]`, `--examples`, `--help`.
 
 Ranges are validated before the request is sent (`bfl --flux-2-flex --guidance 11 …` fails locally,
-not after a round trip). `bfl --examples` prints one worked command per model.
+not after a round trip). A flag the chosen model does not take (`--seed` on FLUX 3 Image, say) is
+reported and left out, so the dry-run line and metadata show only what is sent. `bfl --examples` prints one worked command per model.
 
 ## API
 

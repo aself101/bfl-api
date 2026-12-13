@@ -43,7 +43,7 @@ import {
   logger,
   recordSafeEntry,
 } from './utils.js';
-import { getOutputDir, MODELS, validateModelParams } from './config.js';
+import { getOutputDir, MODELS, MODEL_FIELDS, validateModelParams } from './config.js';
 import type {
   SubmitResult,
   ModelEndpointKey,
@@ -690,15 +690,26 @@ function groundingFlag(value: string | boolean): boolean {
  * `--bounding-boxes` takes a JSON array inline or a path to a .json file holding one.
  */
 function parseBoundingBoxes(value: string): unknown[] {
-  const text = value.trim().startsWith('[') ? value : readFileSync(value, 'utf8');
+  const inline = /^\s*[[{]/.test(value);
+  let text = value;
+  if (!inline) {
+    try {
+      text = readFileSync(value, 'utf8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
+      throw new Error(`Invalid input: --bounding-boxes is neither inline JSON nor a readable file (${code})`);
+    }
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (error) {
     throw new Error(`Invalid input: --bounding-boxes is not valid JSON (${(error as Error).message})`);
   }
+  // A single box is accepted as a one-element list.
+  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) parsed = [parsed];
   if (!Array.isArray(parsed)) {
-    throw new Error('Invalid input: --bounding-boxes must be a JSON array of boxes');
+    throw new Error('Invalid input: --bounding-boxes must be a JSON array of boxes (or one box)');
   }
   return parsed;
 }
@@ -900,6 +911,22 @@ function summarizeParams(params: GenerationParams): string {
 }
 
 /**
+ * Remove, with a warning, every param the model's schema does not declare.
+ * The API method would drop them anyway (it sends only MODEL_FIELDS); doing it
+ * here keeps the dry-run line and the metadata `parameters` equal to what is
+ * sent, so `--seed 7` on a model without a seed is not recorded as if it were,
+ * and `--webhook-url` on a model without webhooks says it will poll instead.
+ */
+function dropUnsupportedParams(model: ModelEndpointKey, params: GenerationParams): void {
+  const allowed = new Set(MODEL_FIELDS[model]);
+  for (const key of Object.keys(params)) {
+    if (allowed.has(key)) continue;
+    logger.warn(`"${key}" is not a ${MODELS[model].label} parameter; not sent`);
+    delete params[key];
+  }
+}
+
+/**
  * Image format named by a result URL's path extension, or undefined. Only the
  * path is read; the signed query string is not.
  */
@@ -945,6 +972,7 @@ async function generate(
     await addMediaInputs(params, options);
     addCommonParams(params, options);
     addModelParams(model, params, options);
+    dropUnsupportedParams(model, params);
 
     // Range/enum validation against the model's constraints
     const validation = validateModelParams(model, params);
@@ -1113,6 +1141,14 @@ function validateInputs(model: ModelEndpointKey, options: CliOptions): void {
     }
   }
 
+  // Flags that only some FLUX 3 / 3.1 models map; say so rather than ignore them.
+  if (options.fast && model !== 'flux-3-1-image' && model !== 'flux-3-1-video') {
+    logger.warn(`--fast applies to FLUX 3.1 Image and Video only; ignored for ${MODELS[model].label}`);
+  }
+  if (options.grounding !== undefined && model !== 'flux-3-image' && model !== 'flux-3-1-image') {
+    logger.warn(`--grounding applies to FLUX 3 Image and FLUX 3.1 Image only; ignored for ${MODELS[model].label}`);
+  }
+
   if (model === 'flux-pro-fill-finetuned') {
     logger.warn('FLUX.1 Fill [pro] finetune was retired by BFL (no migration path); expect the request to be refused');
   }
@@ -1251,7 +1287,7 @@ async function main(): Promise<void> {
     .option('--grounding <mode>', 'Web grounding: FLUX 3 Image on/off (default on); FLUX 3.1 Image auto/force/off (default off)')
     .option('--no-grounding', 'Turn web grounding off (FLUX 3 / 3.1 Image)')
     .option('--fast', 'FLUX 3.1 Image / Video: fast mode instead of quality')
-    .option('--bounding-boxes <json|file>', 'FLUX 3.1 Image: JSON array of boxes, or a .json file holding one');
+    .option('--bounding-boxes <json|file>', 'FLUX 3.1 Image: JSON array of boxes (or one box), inline or in a .json file');
 
   // Utility options
   program

@@ -104,7 +104,7 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
 
     it('refuses width without height before any request', async () => {
       await expect(api.generateFlux3Image({ prompt: 'p', width: 1024 })).rejects.toThrow(
-        'width and height must be set together for FLUX 3 Image'
+        'Invalid input for FLUX 3 Image: width and height must be set together'
       );
       expect(httpCalls.post).not.toHaveBeenCalled();
     });
@@ -171,9 +171,35 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
       });
     });
 
-    it('refuses a mask with no images (the mask applies to image 1)', async () => {
-      await expect(api.generateFlux31Image({ prompt: 'p', mask: 'm' })).rejects.toThrow('mask needs images');
-      await expect(api.generateFlux31Image({ prompt: 'p', mask: 'm', images: [] })).rejects.toThrow('mask needs images');
+    it("refuses a mask with no images (the mask applies to image 1), including images: ''", async () => {
+      for (const images of [undefined, [], '', ['']]) {
+        await expect(api.generateFlux31Image({ prompt: 'p', mask: 'm', images })).rejects.toThrow(
+          'mask needs at least one image'
+        );
+      }
+      expect(httpCalls.post).not.toHaveBeenCalled();
+    });
+
+    it('enforces the image-count and pixel-area rules before submit, as the CLI does', async () => {
+      await expect(
+        api.generateFlux31Image({ prompt: 'p', images: Array(10).fill('a'), mask: 'm' })
+      ).rejects.toThrow('Maximum 9 images');
+      await expect(
+        api.generateFlux3Image({ prompt: 'p', width: 4096, height: 4096, images: ['a'] })
+      ).rejects.toThrow('at most 4194304 pixels');
+      await expect(
+        api.generateFlux3ImageKlein({ prompt: 'p', images: Array(11).fill('a') })
+      ).rejects.toThrow('Maximum 10 images');
+      expect(httpCalls.post).not.toHaveBeenCalled();
+    });
+
+    it('refuses presets that read the first image when there is none', async () => {
+      await expect(api.generateFlux3Image({ prompt: 'p', resolution: 'match_input' })).rejects.toThrow(
+        "resolution 'match_input' needs at least one image"
+      );
+      await expect(api.generateFlux31Image({ prompt: 'p', aspect_ratio: 'match_first_image' })).rejects.toThrow(
+        "aspect_ratio 'match_first_image' needs at least one image"
+      );
       expect(httpCalls.post).not.toHaveBeenCalled();
     });
   });
@@ -269,7 +295,7 @@ describe('validateModelParams — FLUX 3 / 3.1', () => {
 
   describe('flux-3-image', () => {
     it('validates resolution and aspect_ratio enums', () => {
-      expect(validateModelParams('flux-3-image', { resolution: 'match_input', aspect_ratio: '7:5' }).valid).toBe(true);
+      expect(validateModelParams('flux-3-image', { resolution: 'match_input', aspect_ratio: '7:5', images: ['a'] }).valid).toBe(true);
       expect(errorsOf('flux-3-image', { resolution: '8k' }).join()).toMatch(/resolution must be one of/);
       expect(errorsOf('flux-3-image', { aspect_ratio: '5:3' }).join()).toMatch(/Invalid aspect_ratio "5:3"/);
     });
