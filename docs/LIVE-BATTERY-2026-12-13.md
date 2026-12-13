@@ -4,8 +4,8 @@ The endpoints added after 2.0.2, run through the built CLI (`dist/cli.js`) again
 production API on 2026-12-13, from `main` at `834a3c5` (unpublished; intended as 2.1.0).
 Later runs consumed earlier outputs: the run-1 lighthouse fed runs 2, 5 and 14; the run-6
 harbour fed the mask edit (8) and image-to-video (13); the run-12 fox clip fed the video
-edit (15). The runner (`run.mjs`, one JSON line per run), logs and media lived in the
-session scratchpad and are not committed.
+edit (15). The runner, the dry-run sweep and the MP4 probe are in `scripts/live/`
+(committed after the release); logs and media were not kept.
 
 Both BFL launch promotions were running: FLUX 3.1 Image 50% off (2026-12-03 to 12-17) and
 FLUX 3.1 Video 50% off (12-09 to 12-23). The costs below are the promotional ones.

@@ -483,3 +483,37 @@ The same 2025-10-31 notice also lists `flux-pro-1.1-ultra-finetuned`, which the
 2026-12-13 spec still carries (and has just given a `user` field). The wrapper
 keeps it as supported until the spec drops it.
 
+## 22. CLI failures are labelled by phase and error type
+
+A failed generation's message says what happened to the request, because that decides whether
+the user was billed and whether a re-run pays twice. `generate()` tracks a phase (prepare →
+submit → wait → save) and `failureMessage` (`src/cli-helpers.ts`) labels by phase and error
+class: `Invalid input:` (any `BflValidationError`, or the CLI's own checks), `Not sent:` (an
+input that could not be read, or a connection never made), `Rejected by BFL:` (a 4xx other
+than 408 on submit), `Submit failed (… may bill it; check your BFL usage before retrying):`
+(408, 5xx, dropped connection), `Generation failed:` (a `BflTaskError`), `Lost track of the
+task:` ("Task not found"), `Stopped waiting:` (poll timeout, or a `BflPollingUrlRefusedError`),
+`Generated but not saved:` (download or write failed after Ready), `Generation returned nothing
+to save:` (Ready with no media URL). The table is in the README.
+
+**Why:** 2.0 printed `Generation failed:` for everything not starting with `Invalid input`. That
+included an input file that was never sent (the 2026-12-13 battery) and a finished, billed task
+whose download failed, which invited a paid re-run.
+
+**Rejected alternatives** (five review rounds, tracker runs #5–#9):
+- *A "submitted" flag plus message-prefix checks* (the first fix). The API methods' own checks
+  run inside submit, network faults happen before it, and save failures come after it: one
+  boolean cannot tell them apart. Replaced by phases and typed errors (`BflValidationError`,
+  `BflPollingUrlRefusedError`).
+- *An id-only `bfl --get-result <id>` hint for a refused polling URL.* Without the URL the
+  request goes to `baseUrl`, which answers 404 for a regional task and points back at the refused
+  URL: a loop. The message points at the BFL dashboard instead.
+- *Raising Ready-without-media as `BflTaskError('Ready')`.* It bends that class's contract (a
+  task settled in a failure state). The CLI throws its own `NoMediaUrlError` in the save phase.
+
+**Deferred:** `waitForResult` still returns a Ready result with no `result.sample` to SDK callers
+as a success; only the CLI handles it. Changing what library callers receive, for a case never
+observed live, is its own decision (tracker issue 59ba327f-89fa-4f8e-a5c5-8828a106fdc3).
+
+**Breaks if:** a new pre-request check throws a plain `Error` (it is labelled by phase, so a
+check inside submit would read as a submit failure). Throw `BflValidationError`.
