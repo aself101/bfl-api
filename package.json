@@ -1,6 +1,6 @@
 {
   "name": "bfl-api",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Black Forest Labs API wrapper - FLUX.1, FLUX.2, Kontext, FLUX Tools, FLUX 3 / 3.1 image and FLUX 3 / 3.1 video generation for Node.js with CLI",
   "main": "dist/api.js",
   "types": "dist/api.d.ts",
