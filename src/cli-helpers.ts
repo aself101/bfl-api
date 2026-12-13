@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'fs';
 import path from 'path';
-import { MODEL_FIELDS, MODEL_CONSTRAINTS, FLUX3_VIDEO_MODE_FIELDS } from './config.js';
+import { MODEL_FIELDS, MODEL_CONSTRAINTS, FLUX3_VIDEO_MODE_FIELDS, FLUX31_BOUNDING_BOX_FIELDS } from './config.js';
 import type { ModelEndpointKey, OutputFormat } from './types/index.js';
 
 /**
@@ -19,7 +19,9 @@ import type { ModelEndpointKey, OutputFormat } from './types/index.js';
 export function sentFields(model: ModelEndpointKey, params: Record<string, unknown>): ReadonlySet<string> {
   if (model === 'flux-3-video') {
     const mode = params.mode as keyof typeof FLUX3_VIDEO_MODE_FIELDS | undefined;
-    if (mode && mode in FLUX3_VIDEO_MODE_FIELDS) return new Set(FLUX3_VIDEO_MODE_FIELDS[mode]);
+    if (typeof mode === 'string' && Object.hasOwn(FLUX3_VIDEO_MODE_FIELDS, mode)) {
+      return new Set(FLUX3_VIDEO_MODE_FIELDS[mode]);
+    }
   }
   return new Set(MODEL_FIELDS[model]);
 }
@@ -30,29 +32,47 @@ export function unsupportedParamKeys(model: ModelEndpointKey, params: Record<str
   return Object.keys(params).filter((k) => !allowed.has(k));
 }
 
+/** A single-file media option: CLI option key → API parameter, with a log label. */
+export interface MediaInput {
+  option: string;
+  param: string;
+  label: string;
+}
+
+/** Image inputs: converted to base64 before submit. */
+export const IMAGE_INPUTS: readonly MediaInput[] = [
+  { option: 'imagePrompt', param: 'image_prompt', label: 'image prompt' },
+  { option: 'image', param: 'image', label: 'image' },
+  { option: 'mask', param: 'mask', label: 'mask' },
+  { option: 'inputImage', param: 'input_image', label: 'input image' },
+  { option: 'inputImage2', param: 'input_image_2', label: 'input image 2' },
+  { option: 'inputImage3', param: 'input_image_3', label: 'input image 3' },
+  { option: 'inputImage4', param: 'input_image_4', label: 'input image 4' },
+  { option: 'inputImage5', param: 'input_image_5', label: 'input image 5' },
+  { option: 'inputImage6', param: 'input_image_6', label: 'input image 6' },
+  { option: 'inputImage7', param: 'input_image_7', label: 'input image 7' },
+  { option: 'inputImage8', param: 'input_image_8', label: 'input image 8' },
+  { option: 'person', param: 'person', label: 'person image' },
+  { option: 'garment', param: 'garment', label: 'garment image' },
+  { option: 'startFrame', param: 'start_frame', label: 'start frame' },
+];
+
+/** Video inputs: local files become base64; URLs pass through. */
+export const VIDEO_INPUTS: readonly MediaInput[] = [
+  { option: 'video', param: 'video', label: 'video' },
+  { option: 'inputVideo', param: 'input_video', label: 'input video' },
+  { option: 'startVideo', param: 'start_video', label: 'start video' },
+];
+
 /**
- * Media options (the ones that read files or URLs) and the request field each
- * one fills. Checked before any conversion, so a flag the model ignores costs
- * no I/O and a bad path on it cannot abort the run.
+ * Every media option (the ones that read files or URLs) and the request field it
+ * fills: the two tables above plus the list-valued and special-cased inputs.
+ * Checked before any conversion, so a flag the model ignores costs no I/O and a
+ * bad path on it cannot abort the run. Derived, so a new entry in either table
+ * is pruned too.
  */
 export const MEDIA_OPTION_PARAMS: Readonly<Record<string, string>> = {
-  imagePrompt: 'image_prompt',
-  image: 'image',
-  mask: 'mask',
-  inputImage: 'input_image',
-  inputImage2: 'input_image_2',
-  inputImage3: 'input_image_3',
-  inputImage4: 'input_image_4',
-  inputImage5: 'input_image_5',
-  inputImage6: 'input_image_6',
-  inputImage7: 'input_image_7',
-  inputImage8: 'input_image_8',
-  person: 'person',
-  garment: 'garment',
-  startFrame: 'start_frame',
-  video: 'video',
-  inputVideo: 'input_video',
-  startVideo: 'start_video',
+  ...Object.fromEntries([...IMAGE_INPUTS, ...VIDEO_INPUTS].map((m) => [m.option, m.param])),
   keyframe: 'keyframes',
   draftCache: 'draft_cache',
   images: 'images',
@@ -99,8 +119,14 @@ export function groundingFlag(value: string | boolean): boolean {
   throw new Error(`Invalid input: --grounding for FLUX 3 Image is on or off (got "${String(value)}")`);
 }
 
-/** Keys a FLUX 3.1 bounding box may carry (schema `Flux31BoundingBox`). */
-const BOX_KEYS = new Set(['id', 'desc', 'bbox', 'from', 'src_bbox', 'tgt_bbox']);
+const BOX_KEYS: ReadonlySet<string> = new Set(FLUX31_BOUNDING_BOX_FIELDS);
+
+/** A plain object whose keys are all box fields (and at least one). */
+function isBox(v: unknown): boolean {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length > 0 && keys.every((k) => BOX_KEYS.has(k));
+}
 
 /**
  * `--bounding-boxes` takes a JSON array of boxes (or a single box object),
@@ -124,15 +150,22 @@ export function parseBoundingBoxes(value: string, readFile: (p: string) => strin
   } catch (error) {
     throw new Error(`Invalid input: --bounding-boxes is not valid JSON (${(error as Error).message})`);
   }
+  const describe = (v: unknown) =>
+    v !== null && typeof v === 'object' && !Array.isArray(v) ? `keys ${JSON.stringify(Object.keys(v))}` : JSON.stringify(v);
   if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    const keys = Object.keys(parsed);
-    if (keys.length > 0 && keys.every((k) => BOX_KEYS.has(k))) return [parsed];
+    if (isBox(parsed)) return [parsed];
     throw new Error(
-      `Invalid input: --bounding-boxes object has keys ${JSON.stringify(keys)}; a box takes ${[...BOX_KEYS].join(', ')} (pass a list of boxes as a JSON array)`
+      `Invalid input: --bounding-boxes object has ${describe(parsed)}; a box takes ${FLUX31_BOUNDING_BOX_FIELDS.join(', ')} (pass a list of boxes as a JSON array)`
     );
   }
   if (!Array.isArray(parsed)) {
     throw new Error('Invalid input: --bounding-boxes must be a JSON array of boxes (or one box)');
+  }
+  const bad = parsed.findIndex((b) => !isBox(b));
+  if (bad >= 0) {
+    throw new Error(
+      `Invalid input: --bounding-boxes entry ${bad} has ${describe(parsed[bad])}; a box takes ${FLUX31_BOUNDING_BOX_FIELDS.join(', ')}`
+    );
   }
   return parsed;
 }

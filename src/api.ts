@@ -29,6 +29,7 @@ import {
   MAX_RETRIES,
   validateFlux31VideoInputs,
   validateFlux3Family,
+  FLUX31_VIDEO_REFERENCE_FIELDS,
 } from './config.js';
 import {
   requestJson,
@@ -1150,7 +1151,7 @@ export class BflAPI {
     const payload = pick(params, MODEL_FIELDS['flux-3-1-video']);
     if (Array.isArray(params.references)) {
       // Each reference schema is strict too: send only type and the one source set.
-      payload.references = params.references.map((r) => pick(r, ['type', 'url', 'base64']));
+      payload.references = params.references.map((r) => pick(r, FLUX31_VIDEO_REFERENCE_FIELDS));
     }
     return this._submitGeneration('flux-3-1-video', payload);
   }

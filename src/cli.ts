@@ -43,12 +43,14 @@ import {
   logger,
   recordSafeEntry,
 } from './utils.js';
-import { getOutputDir, MODELS, validateModelParams } from './config.js';
+import { getOutputDir, MODELS, MODEL_FIELDS as MODEL_FIELDS_FOR_CLI, validateModelParams } from './config.js';
 import {
   unsupportedParamKeys,
   unsupportedMediaOptions,
   takesFastMode,
   takesGrounding,
+  IMAGE_INPUTS,
+  VIDEO_INPUTS,
   groundingFlag,
   parseBoundingBoxes,
   formatFromUrl,
@@ -705,35 +707,6 @@ async function parseReference(spec: string): Promise<Flux31VideoReference> {
 }
 
 /**
- * Image inputs: CLI option → API parameter. Converted to base64 before submit.
- */
-const IMAGE_INPUTS: { option: keyof CliOptions; param: string; label: string }[] = [
-  { option: 'imagePrompt', param: 'image_prompt', label: 'image prompt' },
-  { option: 'image', param: 'image', label: 'image' },
-  { option: 'mask', param: 'mask', label: 'mask' },
-  { option: 'inputImage', param: 'input_image', label: 'input image' },
-  { option: 'inputImage2', param: 'input_image_2', label: 'input image 2' },
-  { option: 'inputImage3', param: 'input_image_3', label: 'input image 3' },
-  { option: 'inputImage4', param: 'input_image_4', label: 'input image 4' },
-  { option: 'inputImage5', param: 'input_image_5', label: 'input image 5' },
-  { option: 'inputImage6', param: 'input_image_6', label: 'input image 6' },
-  { option: 'inputImage7', param: 'input_image_7', label: 'input image 7' },
-  { option: 'inputImage8', param: 'input_image_8', label: 'input image 8' },
-  { option: 'person', param: 'person', label: 'person image' },
-  { option: 'garment', param: 'garment', label: 'garment image' },
-  { option: 'startFrame', param: 'start_frame', label: 'start frame' },
-];
-
-/**
- * Video inputs: CLI option → API parameter. Local files become base64; URLs pass through.
- */
-const VIDEO_INPUTS: { option: keyof CliOptions; param: string; label: string }[] = [
-  { option: 'video', param: 'video', label: 'video' },
-  { option: 'inputVideo', param: 'input_video', label: 'input video' },
-  { option: 'startVideo', param: 'start_video', label: 'start video' },
-];
-
-/**
  * Parse one --keyframe spec: `path-or-url` or `seconds:path-or-url`.
  */
 async function parseKeyframe(spec: string): Promise<VideoKeyframe> {
@@ -760,14 +733,14 @@ async function prepareDraftCache(input: string): Promise<string> {
  */
 async function addMediaInputs(params: GenerationParams, options: CliOptions): Promise<void> {
   for (const { option, param, label } of IMAGE_INPUTS) {
-    const value = options[option];
+    const value = options[option as keyof CliOptions];
     if (value && typeof value === 'string') {
       logger.info(`Converting ${label} to base64...`);
       params[param] = await imageToBase64(value);
     }
   }
   for (const { option, param, label } of VIDEO_INPUTS) {
-    const value = options[option];
+    const value = options[option as keyof CliOptions];
     if (value && typeof value === 'string') {
       logger.info(`Preparing ${label}...`);
       params[param] = await videoToBase64(value);
@@ -1097,9 +1070,6 @@ function validateInputs(model: ModelEndpointKey, options: CliOptions): void {
     } else if (options.videoMode === 'draft_enhance' && !options.draftCache) {
       errors.push('--draft-cache is required for --video-mode draft_enhance');
     }
-    if (options.videoMode === 'draft_enhance' && options.prompt.length > 0) {
-      logger.warn('--prompt is ignored for --video-mode draft_enhance (the draft cache pins it)');
-    }
   }
 
   // Flags some models do not take: say so rather than ignore them.
@@ -1107,7 +1077,29 @@ function validateInputs(model: ModelEndpointKey, options: CliOptions): void {
     logger.warn(`--fast does not apply to ${MODELS[model].label}; ignored`);
   }
   if (options.grounding !== undefined && !takesGrounding(model)) {
-    logger.warn(`--grounding does not apply to ${MODELS[model].label}; ignored`);
+    const flag = options.grounding === false ? '--no-grounding' : '--grounding';
+    logger.warn(`${flag} does not apply to ${MODELS[model].label}; ignored`);
+  }
+  // Parse once, before any media is read: a bad value fails the run up front
+  // instead of failing every prompt of a batch.
+  if (options.grounding !== undefined && model === 'flux-3-image') {
+    try {
+      groundingFlag(options.grounding);
+    } catch (error) {
+      errors.push((error as Error).message.replace(/^Invalid input: /, ''));
+    }
+  }
+  if (options.boundingBoxes !== undefined) {
+    if (!MODEL_FIELDS_FOR_CLI[model].includes('bounding_boxes')) {
+      logger.warn(`--bounding-boxes does not apply to ${MODELS[model].label}; ignored`);
+      options.boundingBoxes = undefined;
+    } else {
+      try {
+        parseBoundingBoxes(options.boundingBoxes);
+      } catch (error) {
+        errors.push((error as Error).message.replace(/^Invalid input: /, ''));
+      }
+    }
   }
   // Media flags the model will not send are dropped before any file is read,
   // so they cost no I/O and a bad path on one cannot fail the run.

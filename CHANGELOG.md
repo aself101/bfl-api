@@ -40,11 +40,14 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
 - `validateModelParams` and the four new API methods check the FLUX 3 / 3.1 rules that span
   fields before a request is sent: paired `width`/`height`, pixel area (≤16,822,272;
   ≤4,194,304 on FLUX 3 Image with references; ≥250,000 and within 8:1 on 3.1), image counts
-  (≤10, ≤9 with a mask), a mask or a `match_input` / `match_first_image` preset with no image,
-  and `start_frame` against `references`. The checks are exported as `validateFlux3Family` and
+  (≤10, ≤9 with a mask, counted as sent: every array entry is an image), a mask or a
+  `match_input` / `match_first_image` preset with no image (unless exact `width` and `height`
+  are set, which override presets), non-numeric dimensions, and `start_frame` against
+  `references`. The checks are exported as `validateFlux3Family` and
   `validateFlux31VideoInputs`.
 - The spec drift check fails on any spec path the wrapper neither wraps nor lists in
-  `NOT_WRAPPED` with a reason. It had passed for ten weeks while the four new endpoints sat in
+  `NOT_WRAPPED` with a reason, and compares the field lists of the nested FLUX 3.1 objects
+  (bounding box, video reference) to their schemas. It had passed for ten weeks while the four new endpoints sat in
   the spec. `--control` seeds a new path and a tightened cap to prove both are caught
   (docs/DECISIONS.md #18).
 
@@ -60,16 +63,20 @@ Intended as 2.1.0: everything here is additive or relaxes validation, except whe
   `FluxProUltraFinetunedParams` accepts it.
 - The CLI names a FLUX 3 Image file from the result URL's extension, since that schema has no
   `output_format`. The fallback is `.jpg`.
-- **The CLI warns about, and removes, any parameter the chosen model's schema does not declare**
-  before the dry-run line, the request and the metadata file. Before, the API method dropped it
+- **The CLI warns about, and removes, any parameter it has built that the chosen model will not
+  send**, before the dry-run line, the request and the metadata file. That covers the common
+  flags (`--seed`, `--output-format`, `--user`, the webhook pair, `--safety-tolerance`), every
+  media flag, and FLUX 3 Video's per-mode fields. A model-specific flag given to a model that
+  does not take it (`--steps` on `--flux-pro`) is still ignored without a word, as in 2.0. Before, the API method dropped it
   silently while the dry-run line and metadata still recorded it: `--seed 7` on a model with no
   seed was written down as if it had been sent, and `--webhook-url` on a model with no webhook
   fields left the user waiting for a webhook while the CLI polled. FLUX 3 Video is judged by
   its mode (`--keyframe` with `--video-mode t2v` is dropped). Media flags the model does not
   take are dropped before any file is read. Each warning prints once per run, not once per
   prompt. `--fast` and `--grounding` likewise warn on models that do not take them.
-- `--bounding-boxes` accepts a single box object (one whose keys are box fields) as well as an
-  array. A value that is neither
+- `--bounding-boxes` accepts a single box object as well as an array; every box must use only
+  box fields. It and `--grounding` are parsed once before any media is read, so a bad value
+  fails the run up front rather than each prompt of a batch. A value that is neither
   inline JSON nor a readable file is reported as invalid input, not as a failed generation.
 - The CLI records a bounding box's `desc` whole in the dry-run line and the metadata file, as it
   does `prompt`. Under the length rule a description over 120 characters would have been

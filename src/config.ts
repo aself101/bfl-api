@@ -165,6 +165,14 @@ export const FLUX3_VIDEO_MODE_FIELDS = {
 } as const satisfies Record<string, readonly string[]>;
 
 /**
+ * Fields of the objects nested in FLUX 3.1 requests. Both schemas are strict;
+ * scripts/check-spec-drift.ts compares each list to its schema
+ * (`Flux31BoundingBox`, `Flux31VideoReference`).
+ */
+export const FLUX31_BOUNDING_BOX_FIELDS = ['id', 'desc', 'bbox', 'from', 'src_bbox', 'tgt_bbox'] as const;
+export const FLUX31_VIDEO_REFERENCE_FIELDS = ['type', 'url', 'base64'] as const;
+
+/**
  * Every request field the wrapper forwards, per model — the exact key set of the
  * payload builder in api.ts, and what scripts/check-spec-drift.ts compares to the
  * OpenAPI request schema. A field the API adds that is missing here fails that
@@ -622,10 +630,11 @@ export function validateFlux3Family(model: string, params: ValidationParams): st
   if (hasMask && images.length === 0) {
     errors.push(`mask needs at least one image for ${model}: it masks image 1`);
   }
-  // Any non-null width / height counts as set: a string from a JS caller is still
-  // sent, and one without the other is the error to catch.
-  const hasW = params.width !== undefined && params.width !== null;
-  const hasH = params.height !== undefined && params.height !== null;
+  // Set means sent: pick() drops undefined, null and ''. Anything else is sent, so a
+  // lone one is the error to catch, and a value that is not a number is refused.
+  const isSet = (v: unknown) => v !== undefined && v !== null && v !== '';
+  const hasW = isSet(params.width);
+  const hasH = isSet(params.height);
   // Exact width and height override resolution and aspect_ratio, presets included.
   for (const [field, value] of hasW && hasH ? [] : rule.needsImages ?? []) {
     if (params[field] === value && images.length === 0) {
@@ -635,9 +644,11 @@ export function validateFlux3Family(model: string, params: ValidationParams): st
 
   if (hasW !== hasH) {
     errors.push(`width and height must be set together for ${model}`);
+  } else if (hasW && hasH && !(Number.isFinite(params.width) && Number.isFinite(params.height))) {
+    errors.push(`width and height must be numbers for ${model}`);
   } else if (hasW && hasH) {
-    const w = Number(params.width);
-    const h = Number(params.height);
+    const w = params.width as number;
+    const h = params.height as number;
     const pixels = w * h;
     const cap = images.length > 0 && rule.maxPixelsWithImages !== undefined ? rule.maxPixelsWithImages : FLUX3_MAX_PIXELS;
     if (pixels > cap) {

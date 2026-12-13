@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/bfl-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-529%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-533%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for the [Black Forest Labs API](https://docs.bfl.ml/) covering every
@@ -472,7 +472,7 @@ Result URLs are signed and expire after about an hour — download promptly.
 
 ```bash
 npm run check:spec            # compare MODELS / MODEL_FIELDS / MODEL_CONSTRAINTS to the live OpenAPI spec
-npm run check:spec:control    # prove the check can fail (seeds six kinds of drift, requires each caught)
+npm run check:spec:control    # prove the check can fail (seeds seven kinds of drift, requires each caught)
 npm run check:spec:snapshot   # offline, against docs/openapi-snapshot-<date>.json
 ```
 

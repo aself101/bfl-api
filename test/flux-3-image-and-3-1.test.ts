@@ -198,6 +198,15 @@ describe('BflAPI FLUX 3 / 3.1 and preview endpoints', () => {
       expect(validateModelParams('flux-3-1-image', { mask: 'm', images: ['', ...Array(9).fill('a')] }).valid).toBe(false);
     });
 
+    it("treats '' as unset (pick() drops it) and refuses dimensions that are not numbers", () => {
+      expect(validateModelParams('flux-3-image', { width: '', height: 1024 } as never).errors).toContain(
+        'width and height must be set together for flux-3-image'
+      );
+      expect(validateModelParams('flux-3-image', { width: 'x', height: 'y' } as never).errors).toContain(
+        'width and height must be numbers for flux-3-image'
+      );
+    });
+
     it('treats a non-number width as set, so a lone one is still refused', () => {
       expect(validateModelParams('flux-3-image', { width: '1024' } as never).errors).toContain(
         'width and height must be set together for flux-3-image'

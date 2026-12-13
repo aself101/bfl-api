@@ -111,8 +111,8 @@ the spec says otherwise, in every mode.
 model, requires the request schema's property set to equal `MODEL_FIELDS`
 exactly, every stated range/enum to match `MODEL_CONSTRAINTS`, and the
 `output_format` default to match `MODELS`. It runs in CI ahead of the tests,
-and `--control` seeds six kinds of drift into a copy of the spec and requires
-each to be caught (#18 added the sixth, a new path) — a check that cannot fail proves nothing.
+and `--control` seeds seven kinds of drift into a copy of the spec and requires
+each to be caught (#18 added a new path, a tightened cap and a nested-schema field) — a check that cannot fail proves nothing.
 
 **Why:** 1.7.1 shipped in December 2025 with `prompt_upsampling` on flux-2-pro,
 which the API had already replaced, and with `webp` rejected client-side while
@@ -407,6 +407,10 @@ wrapper did not know was never looked at. FLUX 3 Image (2026-10-01), Klein
 run passed. The check now requires each spec path to be wrapped (`MODELS`), a
 utility the class calls (`UTILITY_PATHS`), or listed in `NOT_WRAPPED` with a
 reason. Anything else is a FAIL. `--control` seeds a fake path to prove it fires.
+
+The objects nested in FLUX 3.1 requests (`Flux31BoundingBox`, `Flux31VideoReference`)
+are strict too, and the wrapper sends or validates their fields by name. Their field
+lists live in `config.ts` and are compared to the schemas the same way.
 
 **Why a FAIL, not INFO:** a new field is already a FAIL (#6), and a new endpoint
 is the same event at a larger size. INFO lines are not read in CI.

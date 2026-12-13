@@ -5,6 +5,9 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  MEDIA_OPTION_PARAMS,
+  IMAGE_INPUTS,
+  VIDEO_INPUTS,
   sentFields,
   unsupportedParamKeys,
   unsupportedMediaOptions,
@@ -151,5 +154,26 @@ describe('formatFromUrl', () => {
     expect(formatFromUrl('https://delivery.bfl.ai/r/sample')).toBeUndefined();
     expect(formatFromUrl('not a url')).toBeUndefined();
     expect(formatFromUrl(undefined)).toBeUndefined();
+  });
+});
+
+describe('round-3 review fixes', () => {
+  it('a FLUX 3 Video mode named like an Object.prototype key falls back instead of throwing', () => {
+    for (const mode of ['constructor', '__proto__', 'toString']) {
+      expect(() => sentFields('flux-3-video', { mode })).not.toThrow();
+    }
+  });
+
+  it('refuses an array entry that is not a box', () => {
+    expect(() => parseBoundingBoxes(JSON.stringify([{ bounding_boxes: [] }]))).toThrow(
+      /entry 0 has keys \["bounding_boxes"\]/
+    );
+    expect(() => parseBoundingBoxes('[{"desc":"a"}, 3]')).toThrow(/entry 1 has 3/);
+  });
+
+  it('prunes every single-file media option the CLI converts', () => {
+    for (const { option, param } of [...IMAGE_INPUTS, ...VIDEO_INPUTS]) {
+      expect(MEDIA_OPTION_PARAMS[option]).toBe(param);
+    }
   });
 });

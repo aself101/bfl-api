@@ -34,7 +34,13 @@
  */
 
 import { readFileSync, writeFileSync } from 'fs';
-import { MODELS, MODEL_FIELDS, MODEL_CONSTRAINTS } from '../src/config.js';
+import {
+  MODELS,
+  MODEL_FIELDS,
+  MODEL_CONSTRAINTS,
+  FLUX31_BOUNDING_BOX_FIELDS,
+  FLUX31_VIDEO_REFERENCE_FIELDS,
+} from '../src/config.js';
 import type { ModelEndpointKey, ModelConstraint, RangeConstraint } from '../src/types/index.js';
 
 const SPEC_URL = 'https://api.bfl.ai/openapi.json';
@@ -79,6 +85,15 @@ const UTILITY_PATHS = new Set([
 /** Spec paths the wrapper deliberately does not expose. Each needs a reason. */
 const NOT_WRAPPED: Record<string, string> = {
   '/v1/flux-tools/vto-v1': 'superseded by vto-v2 with an identical request shape (DECISIONS #8)',
+};
+
+/**
+ * Objects nested in a request whose fields the wrapper sends or validates by
+ * name. Each list must equal its schema's property set, as MODEL_FIELDS must.
+ */
+const NESTED_SCHEMAS: Record<string, readonly string[]> = {
+  Flux31BoundingBox: FLUX31_BOUNDING_BOX_FIELDS,
+  Flux31VideoReference: FLUX31_VIDEO_REFERENCE_FIELDS,
 };
 
 /** Models whose `mode` field is a real enum the wrapper constrains. */
@@ -305,6 +320,24 @@ function check(spec: Json): Finding[] {
     if (of && declared === undefined) fail(model, `spec has output_format but MODELS declares no defaultOutputFormat`);
   }
 
+  // 4b. nested object schemas
+  const schemas = (spec.components as Json).schemas as Json;
+  for (const [name, ours] of Object.entries(NESTED_SCHEMAS)) {
+    const schema = schemas[name] as Json | undefined;
+    const where = '(spec)' as ModelEndpointKey;
+    if (!schema) {
+      findings.push({ level: 'FAIL', model: where, message: `nested schema ${name} is missing from the spec` });
+      continue;
+    }
+    const specKeys = new Set(Object.keys((schema.properties ?? {}) as Json));
+    for (const k of specKeys) {
+      if (!ours.includes(k)) findings.push({ level: 'FAIL', model: where, message: `${name}: API added field "${k}"` });
+    }
+    for (const k of ours) {
+      if (!specKeys.has(k)) findings.push({ level: 'FAIL', model: where, message: `${name}: wrapper uses "${k}" but the API no longer declares it` });
+    }
+  }
+
   // 5. coverage: every spec path is wrapped, a utility, or deliberately skipped
   const wrapped = new Set(Object.values(MODELS).map((m) => m.path));
   for (const path of Object.keys(spec.paths as Json)) {
@@ -331,7 +364,7 @@ function describe(p: Prop): string {
   return bits.join(', ');
 }
 
-/** Seed six kinds of drift into a copy of the spec and require each to be caught. */
+/** Seed seven kinds of drift into a copy of the spec and require each to be caught. */
 function runControl(spec: Json): number {
   const clone = JSON.parse(JSON.stringify(spec)) as Json;
   const schemas = (clone.components as Json).schemas as Json;
@@ -348,6 +381,8 @@ function runControl(spec: Json): number {
   (clone.paths as Json)['/v1/flux-9-image'] = (clone.paths as Json)['/v1/flux-3-image'];
   // (f) a cap tightened on a new model
   (((schemas.Flux31ImageInputs as Json).properties as Json).safety_tolerance as Json).maximum = 4;
+  // (g) a field added to a nested object
+  ((schemas.Flux31BoundingBox as Json).properties as Json).rotation = { type: 'number' };
 
   const findings = check(clone).filter((f) => f.level === 'FAIL');
   const expect = [
@@ -358,6 +393,7 @@ function runControl(spec: Json): number {
     /kontext-pro.*output_format default: spec "jpeg", MODELS "png"/,
     /spec path \/v1\/flux-9-image is neither wrapped/,
     /flux-3-1-image.*"safety_tolerance" maximum: spec 4, ours 6/,
+    /Flux31BoundingBox: API added field "rotation"/,
   ];
   let ok = true;
   for (const re of expect) {
