@@ -4,18 +4,21 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/bfl-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-462%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-507%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for the [Black Forest Labs API](https://docs.bfl.ml/) covering every
-generation endpoint BFL publishes: **FLUX.1**, **FLUX.2** (pro / flex / max / klein), **Kontext**,
-the **FLUX Tools** image endpoints (deblur, erase, outpaint, virtual try-on), and **FLUX 3 video**
-(text-to-video, image- and video-continuation, edit, upscale). Typed API class plus a batch CLI
-with auto-polling, retries, and organised output.
+generation endpoint BFL publishes: **FLUX.1**, **FLUX.2** (pro / flex / max / klein, and the two
+preview endpoints), **Kontext**, the **FLUX Tools** image endpoints (deblur, erase, outpaint,
+virtual try-on), **FLUX 3 Image** and **FLUX 3 Image Klein**, **FLUX 3.1 Image**, **FLUX 3 video**
+(text-to-video, image- and video-continuation, edit, upscale) and **FLUX 3.1 Video** (text, start
+frame, or image/video/audio references). Typed API class plus a batch CLI with auto-polling,
+retries, and organised output.
 
 The wrapper is checked against BFL's live OpenAPI document on every CI run
 ([`scripts/check-spec-drift.ts`](scripts/check-spec-drift.ts)), so a parameter the API renames or
-adds fails the build instead of silently going unsupported.
+adds fails the build instead of silently going unsupported. Since 2.1 that includes whole endpoints:
+a path in the spec that the wrapper neither covers nor deliberately skips is a failure.
 
 > **Upgrading from 1.x?** See [Upgrading to 2.0](#upgrading-to-20) — there are four contract changes.
 
@@ -68,7 +71,7 @@ const video = await api.waitForResult(clip.id, { pollingUrl: clip.polling_url, t
 
 ## Models
 
-Twenty-one endpoints. Parameter ranges below are what the wrapper validates before spending
+Twenty-seven endpoints. Parameter ranges below are what the wrapper validates before spending
 credits; they mirror `https://api.bfl.ai/openapi.json` (snapshot in [`docs/`](docs/)) plus the
 documented product limits the spec does not encode.
 
@@ -86,7 +89,9 @@ documented product limits the spec does not encode.
 | `--kontext-pro` | `generateKontextPro` | `prompt` | `input_image`…`_4` (optional — text-only works), `aspect_ratio` |
 | `--kontext-max` | `generateKontextMax` | `prompt` | same as Kontext Pro |
 
-FLUX.1 `safety_tolerance` is 0–6. Kontext's server-default `output_format` is **png**.
+**`safety_tolerance` is 0–6 on every endpoint** (the 2026-12 spec raised FLUX.2 and the tools from 5,
+and video from 4). BFL caps it at **4 unless your organization has an approved moderation policy**.
+The wrapper cannot see that, so it validates 0–6 and leaves 5–6 to the server. Kontext's server-default `output_format` is **png**.
 
 ### FLUX.2 family
 
@@ -97,8 +102,14 @@ FLUX.1 `safety_tolerance` is 0–6. Kontext's server-default `output_format` is 
 | `--flux-2-flex` | `generateFlux2Flex` | `prompt` | `input_image`…`_8`, `guidance` 1.5–10, `steps` 1–50, `prompt_upsampling` |
 | `--flux-2-klein-4b` | `generateFlux2Klein4b` | `prompt` | `input_image`…`_4`, `width`/`height` ≥64 — fastest tier |
 | `--flux-2-klein-9b` | `generateFlux2Klein9b` | `prompt` | same as klein 4B |
+| `--flux-2-pro-preview` | `generateFlux2ProPreview` | `prompt` | same request as [pro]; BFL's latest weights |
+| `--flux-2-klein-9b-preview` | `generateFlux2Klein9bPreview` | `prompt` | same request as klein 9B; BFL's latest weights |
 
-FLUX.2 `safety_tolerance` is 0–5. **[pro] and [max] upsample the prompt by default**; pass
+The **preview** endpoints are where BFL lands quality and speed improvements first; the non-preview
+endpoints are fixed snapshots. Same API contract, different weights: use a preview when you want the
+newest model, and the snapshot when output must be reproducible.
+
+**[pro] and [max] upsample the prompt by default**; pass
 `disable_pup: true` (`--disable-pup`) to use your prompt verbatim. [flex] uses `prompt_upsampling`
 instead (default true). Dimensions are validated at 64–2048, multiple of 16 — the documented product
 limit; the spec states only the minimum.
@@ -112,8 +123,25 @@ limit; the spec states only the minimum.
 | `--flux-outpaint` | `outpaintImage` | `input_image`, `width`, `height` | `reference_offset_x`/`_y` (px, may be negative; omit to centre), `auto_crop`, `mode` high\|fast, `prompt`, `disable_pup` |
 | `--flux-vto` | `virtualTryOn` | `prompt`, `person`, `garment` | — |
 
-Tools `safety_tolerance` is 0–5. Deblur, erase and outpaint default `output_format` to **png**.
+Deblur, erase and outpaint default `output_format` to **png**.
 Outpaint replaces the FLUX.1 "pixels per side" model with a target canvas and a placement offset.
+
+### FLUX 3 / FLUX 3.1 (image)
+
+| CLI flag | Method | Required | Notable parameters |
+|---|---|---|---|
+| `--flux-3-image` | `generateFlux3Image` | `prompt` | `images` 1–10, `resolution` 768sq\|1k\|1.5k\|2k\|4k\|match_input, `aspect_ratio` (15 presets or `auto`), `width`/`height` 256–6256, `grounding` (bool, default on) |
+| `--flux-3-image-klein` | `generateFlux3ImageKlein` | `prompt` | as FLUX 3 Image minus `grounding`/`match_input`, plus `seed`, `steps` 1–16, `output_format` jpeg\|png; sides 64–6256 |
+| `--flux-3-1-image` | `generateFlux31Image` | `prompt` | `images` ≤10 (≤9 with `mask`), `mask`, `bounding_boxes` ≤32, `mode` fast\|quality, `grounding` auto\|force\|off, `resolution` 1MP–16MP / 1k–4k / hd–uhd / `auto`, `output_format` jpeg\|png |
+
+**FLUX 3 Image** has one endpoint for generating and editing; the prompt decides. Bounding boxes go
+at the end of the prompt as a JSON list, and there is no seed or `output_format` field. The CLI
+names its files from the result URL. **FLUX 3 Image Klein** is the open-weights 5.6B model: the same
+request runs on it by switching the endpoint. **FLUX 3.1 Image** adds masks, a separate
+`bounding_boxes` field (`[y_min, x_min, y_max, x_max]`, 0–1), and a fast mode. Exact `width` and
+`height` must be set as a pair on all three. The wrapper checks pixel area before submitting:
+at most 16,822,272 px (4,194,304 on FLUX 3 Image with references), and on FLUX 3.1 at least
+250,000 px within 8:1. All three schemas are strict.
 
 ### FLUX 3 (video)
 
@@ -133,17 +161,36 @@ Outpaint replaces the FLUX.1 "pixels per side" model with a target canvas and a 
 | `draft_enhance` | `draft_enhance` | `draft_cache` | full-quality render of a prior `draft: true` result; accepts only `resolution`, `safety_tolerance`, `user`. The CLI saves a draft's bundle as `<name>.draft.bin` next to the video |
 
 Common to t2v/i2v/v2v: `aspect_ratio` (21:9 … 9:21 or `auto`), `duration` 5–20 s or `'auto'`,
-`resolution` hd\|fhd\|qhd\|uhd, `generate_audio` (default true), `draft`. Video `safety_tolerance`
-is **0–4**. There is no `seed` or `output_format` on any video endpoint; results are always MP4.
+`resolution` hd\|fhd\|qhd\|uhd, `generate_audio` (default true), `draft`. There is no `seed` or `output_format` on any video endpoint; results are always MP4.
 The video schemas are strict — an unknown field is a 422 — so the wrapper sends exactly the fields
 each mode declares and validates the mode's required input before submitting.
 
+### FLUX 3.1 (video)
+
+| CLI flag | Method | Required | Notable parameters |
+|---|---|---|---|
+| `--flux-3-1-video` | `generateFlux31Video` | `prompt` | `start_frame` **or** `references` (1–8 of image/video/audio), `mode` fast\|quality, `duration` 5–20 or `auto`, `resolution` hd\|fhd\|qhd\|uhd, `aspect_ratio` |
+
+One body for every task: no media is text-to-video, `start_frame` is image-to-video, `references`
+is reference-to-video. Pass an existing clip as a `video` reference to edit it. `mode` here is the
+speed/quality trade-off, not the task. In a prompt, references are named `IMAGE_n` / `VIDEO_n` /
+`AUDIO_n` by their order within their type. On the CLI, `--reference video:./clip.mp4 audio:./theme.mp3`.
+Image references are base64-encoded, video and audio URLs pass through, and a local audio file
+becomes a data URI typed by its extension (wav, mp3, m4a, aac, ogg, flac; 20 MB at most). FLUX 3
+Video's keyframes, `start_video`, drafts and `generate_audio` are gone in 3.1.
+
 ### Every endpoint also accepts
 
-- `user` — opaque end-user id forwarded to BFL (not on `flux-ultra-finetuned`).
-- `webhook_url` / `webhook_secret` — receive the result by webhook; the submit response then has no
-  `polling_url`. (Not on `flux-3-video`, `flux-video-edit`, `flux-outpaint`.)
-- `seed` on image endpoints except outpaint; `output_format` jpeg\|png\|webp on every image endpoint.
+- `user`: an opaque end-user id forwarded to BFL.
+- `webhook_url` / `webhook_secret`: receive the result by webhook; the submit response then has no
+  `polling_url`. (Not on `flux-3-video`, `flux-video-edit`, `flux-outpaint`, `flux-3-image`,
+  `flux-3-image-klein`.)
+- `seed` on image endpoints except outpaint, FLUX 3 Image and FLUX 3.1 Image; `output_format`
+  jpeg\|png\|webp on FLUX.1, FLUX.2 and the tools, jpeg\|png on Klein and FLUX 3.1 Image.
+
+`generateFluxProFillFinetuned` (`--flux-fill-finetuned`) is **deprecated**: BFL retired the endpoint
+(deprecation notice 2025-10-31, no migration path), and it is gone from the 2026-12 spec. It stays
+in 2.x so existing code compiles. Expect the server to refuse it.
 
 ## Authentication
 
@@ -180,12 +227,14 @@ upscale and `draft_enhance` run without one.
 **Inputs** (file path or HTTP(S) URL; files are validated and base64-encoded, video URLs are passed
 through):
 `--image`, `--mask`, `--image-prompt`, `--input-image`…`--input-image-8`, `--person`, `--garment`,
-`--video`, `--input-video`, `--start-video`, `--keyframe <spec...>`, `--draft-cache`.
+`--video`, `--input-video`, `--start-video`, `--keyframe <spec...>`, `--draft-cache`,
+`--images <path...>` (FLUX 3 / 3.1 Image), `--start-frame`, `--reference <type:path...>` (FLUX 3.1 Video).
 
 **Parameters:** `--width`, `--height`, `--steps`, `--guidance`, `--aspect-ratio`, `--raw`,
 `--image-prompt-strength`, `--top/--bottom/--left/--right`, `--finetune-id`, `--finetune-strength`,
 `--dilate-pixels`, `--auto-crop`, `--reference-offset-x/-y`, `--outpaint-mode`, `--video-mode`,
 `--duration`, `--resolution`, `--no-audio`, `--draft`, `--creativity`, `--upscale-factor`,
+`--grounding <mode>` / `--no-grounding`, `--fast`, `--bounding-boxes <json|file>`,
 `--seed`, `--safety-tolerance`, `--output-format`, `--prompt-upsampling`, `--disable-pup`,
 `--user`, `--webhook-url`, `--webhook-secret`.
 
@@ -269,6 +318,9 @@ import type {
   Flux3VideoParams, Flux3VideoT2VParams, Flux3VideoI2VParams, Flux3VideoV2VParams,
   Flux3VideoDraftEnhanceParams, VideoKeyframe, VideoAspectRatio, VideoResolution,
   FluxVideoEditParams, FluxVideoUpscaleParams,
+  Flux3ImageParams, Flux3ImageKleinParams, Flux3AspectRatio, Flux3Resolution, ReferenceImages,
+  Flux31ImageParams, Flux31ImageResolution, Flux31BoundingBox,
+  Flux31VideoParams, Flux31VideoReference, Flux31VideoAspectRatio,
   CommonRequestFields, OutputFormat,
   // responses
   SubmitResult, TaskResult, TaskStatus, CreditsResult, FinetunesResult,
@@ -419,13 +471,14 @@ Result URLs are signed and expire after about an hour — download promptly.
 
 ```bash
 npm run check:spec            # compare MODELS / MODEL_FIELDS / MODEL_CONSTRAINTS to the live OpenAPI spec
-npm run check:spec:control    # prove the check can fail (seeds five drifts, requires each caught)
+npm run check:spec:control    # prove the check can fail (seeds six kinds of drift, requires each caught)
 npm run check:spec:snapshot   # offline, against docs/openapi-snapshot-<date>.json
 ```
 
 For every model it requires the request schema's property set to equal the fields the wrapper
 forwards, every stated range and enum to match the constraint table, and the `output_format`
-default to match the registry. CI runs `--control` then the live check before the tests. Where the
+default to match the registry. It also requires every path in the spec to be wrapped, a utility
+call, or listed in `NOT_WRAPPED` with a reason, so a new BFL endpoint fails the check. CI runs `--control` then the live check before the tests. Where the
 wrapper is deliberately stricter than the spec it reports INFO, not FAIL. Rationale and history in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
@@ -475,8 +528,9 @@ Publishing is manual: bump `version` in `package.json`, add a CHANGELOG entry, `
   `start_video` in testing; a full render was accepted. Use a non-draft clip.
 - **`Content was moderated`** — the *generated output* was flagged; retry with a different prompt or
   seed. **`Request was moderated`** — the *prompt or an input image* was flagged; revise them. Both
-  fail at once and are not retried (1.x kept polling a moderated request until the timeout). Video
-  tolerates less (`safety_tolerance` ≤4) than images.
+  fail at once and are not retried (1.x kept polling a moderated request until the timeout).
+- **`safety_tolerance` 5 or 6 refused** although the wrapper accepted it: BFL allows above 4 only
+  for organizations with an approved moderation policy.
 - **`Task not found` / 404 from `--get-result`** — tasks are regional; pass the `polling_url` from
   the submit response or the metadata file (`--polling-url`). Otherwise the id is wrong or the task
   expired; results are retained ~1 hour.
@@ -485,7 +539,9 @@ Publishing is manual: bump `version` in `package.json`, add a CHANGELOG entry, `
 - **Kontext output saved as `.jpg` in 1.x** — it was PNG data with the wrong extension; 2.0
   names it `.png`.
 - **`check:spec` fails in CI** — BFL changed the API. The message names the model and field; update
-  `MODEL_FIELDS` / `MODEL_CONSTRAINTS` / the params type, and re-snapshot with `--save`.
+  `MODEL_FIELDS` / `MODEL_CONSTRAINTS` / the params type, and re-snapshot with `--save`. A
+  `spec path … is neither wrapped nor listed` failure is a new endpoint: wrap it, or add it to
+  `NOT_WRAPPED` in the script with the reason.
 
 ## Additional Resources
 

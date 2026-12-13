@@ -20,7 +20,15 @@
  */
 
 import winston from 'winston';
-import { getBflApiKey, BASE_URL, MODELS, MODEL_FIELDS, FLUX3_VIDEO_MODE_FIELDS, MAX_RETRIES } from './config.js';
+import {
+  getBflApiKey,
+  BASE_URL,
+  MODELS,
+  MODEL_FIELDS,
+  FLUX3_VIDEO_MODE_FIELDS,
+  MAX_RETRIES,
+  validateFlux31VideoInputs,
+} from './config.js';
 import {
   requestJson,
   redactUrl,
@@ -58,6 +66,10 @@ import type {
   Flux3VideoParams,
   FluxVideoEditParams,
   FluxVideoUpscaleParams,
+  Flux3ImageParams,
+  Flux3ImageKleinParams,
+  Flux31ImageParams,
+  Flux31VideoParams,
   ModelEndpointKey,
   GenericErrorMessages,
 } from './types/index.js';
@@ -105,6 +117,17 @@ function isTaskResultBody(body: unknown): body is TaskResult {
  * Booleans and 0 are kept. Empty strings are kept for `prompt` (some endpoints
  * take '' as "neutral"), dropped elsewhere.
  */
+/**
+ * FLUX 3 / 3.1 take exact `width` and `height` only as a pair.
+ */
+function assertPairedDimensions(params: { width?: number | null; height?: number | null }, label: string): void {
+  const hasW = params.width !== undefined && params.width !== null;
+  const hasH = params.height !== undefined && params.height !== null;
+  if (hasW !== hasH) {
+    throw new Error(`width and height must be set together for ${label}`);
+  }
+}
+
 function pick(params: object, keys: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const source = params as Record<string, unknown>;
@@ -499,6 +522,10 @@ export class BflAPI {
    * Generate image using FLUX.1 Fill [pro] with a fine-tuned model.
    * Inpainting with custom trained models using input image and mask.
    *
+   * @deprecated BFL retired `/v1/flux-pro-1.0-fill-finetuned` (deprecation notice
+   * 2025-10-31, no migration path); the endpoint is absent from the 2026-12-13 spec.
+   * Kept so 2.x code still compiles; expect the server to refuse it.
+   *
    * @param params - Generation parameters
    * @returns Task object with id and polling_url
    *
@@ -719,6 +746,37 @@ export class BflAPI {
    */
   async generateFlux2Klein9b(params: Flux2KleinParams): Promise<SubmitResult> {
     return this._submitGeneration('flux-2-klein-9b', this._flux2KleinPayload(params));
+  }
+
+  /**
+   * Generate or edit image using FLUX.2 [pro] **preview**: BFL's latest [pro]
+   * weights, where improvements land first. Same request as {@link generateFlux2Pro};
+   * the output can change without notice, so use `generateFlux2Pro` (a fixed
+   * snapshot) where results must be reproducible.
+   *
+   * @param params - Generation parameters
+   * @returns Task object with id, polling_url, cost, input_mp, output_mp
+   *
+   * @example
+   * const task = await api.generateFlux2ProPreview({ prompt: 'A majestic castle on a cliff' });
+   */
+  async generateFlux2ProPreview(params: Flux2ProParams): Promise<SubmitResult> {
+    return this._submitGeneration('flux-2-pro-preview', this._flux2ProPayload(params));
+  }
+
+  /**
+   * Generate or edit image using FLUX.2 [klein] 9B **preview**: the latest 9B
+   * weights. Same request as {@link generateFlux2Klein9b}; the output can change
+   * without notice, so use `generateFlux2Klein9b` where results must be reproducible.
+   *
+   * @param params - Generation parameters
+   * @returns Task object with id, polling_url, cost, input_mp, output_mp
+   *
+   * @example
+   * const task = await api.generateFlux2Klein9bPreview({ prompt: 'a red bicycle' });
+   */
+  async generateFlux2Klein9bPreview(params: Flux2KleinParams): Promise<SubmitResult> {
+    return this._submitGeneration('flux-2-klein-9b-preview', this._flux2KleinPayload(params));
   }
 
   // ==================== FLUX TOOLS (IMAGE) ====================
@@ -971,6 +1029,131 @@ export class BflAPI {
     };
 
     return this._submitGeneration('flux-video-upscale', payload);
+  }
+
+  // ==================== FLUX 3 / 3.1 (IMAGE) ====================
+
+  /**
+   * Generate or edit an image with FLUX 3 Image.
+   *
+   * One endpoint for both: with `images` the prompt edits or draws from them,
+   * without it the prompt generates. There is no `mode` and no bounding-box field;
+   * boxes go at the end of the prompt as a JSON list. The schema is strict and has
+   * no seed, output_format or webhook fields.
+   *
+   * @param params - Generation parameters
+   * @returns Task object with id and polling_url
+   *
+   * @example
+   * const task = await api.generateFlux3Image({ prompt: 'a lighthouse at dusk', resolution: '2k' });
+   *
+   * @example
+   * const task = await api.generateFlux3Image({
+   *   prompt: 'make it winter',
+   *   images: ['base64_or_url'],
+   *   resolution: 'match_input'
+   * });
+   */
+  async generateFlux3Image(params: Flux3ImageParams): Promise<SubmitResult> {
+    if (!params.prompt) {
+      throw new Error('prompt is required for FLUX 3 Image');
+    }
+    assertPairedDimensions(params, 'FLUX 3 Image');
+    return this._submitGeneration('flux-3-image', pick(params, MODEL_FIELDS['flux-3-image']));
+  }
+
+  /**
+   * Generate or edit an image with FLUX 3 Image Klein, the open-weights 5.6B
+   * sibling of FLUX 3 Image. A FLUX 3 Image request runs on Klein by switching the
+   * endpoint; Klein adds `seed`, `steps` (1-16) and `output_format`, and has no
+   * `grounding`, `version` or `match_input` tier.
+   *
+   * @param params - Generation parameters
+   * @returns Task object with id and polling_url
+   *
+   * @example
+   * const task = await api.generateFlux3ImageKlein({ prompt: 'a lighthouse at dusk', seed: 7 });
+   */
+  async generateFlux3ImageKlein(params: Flux3ImageKleinParams): Promise<SubmitResult> {
+    if (!params.prompt) {
+      throw new Error('prompt is required for FLUX 3 Image Klein');
+    }
+    assertPairedDimensions(params, 'FLUX 3 Image Klein');
+    return this._submitGeneration('flux-3-image-klein', pick(params, MODEL_FIELDS['flux-3-image-klein']));
+  }
+
+  /**
+   * Generate or edit an image with FLUX 3.1 Image: text-to-image, editing with up
+   * to 10 images (9 with a `mask`), and object placement with `bounding_boxes`.
+   * `mode` trades speed for quality (default 'quality'); `grounding` is off by default.
+   *
+   * @param params - Generation parameters
+   * @returns Task object with id and polling_url
+   *
+   * @example
+   * const task = await api.generateFlux31Image({
+   *   prompt: 'a red kite over the beach',
+   *   resolution: '4MP',
+   *   bounding_boxes: [{ desc: 'red kite', bbox: [0.1, 0.4, 0.3, 0.6] }]
+   * });
+   *
+   * @example
+   * // Local edit: white pixels of the mask may change
+   * const task = await api.generateFlux31Image({
+   *   prompt: 'replace the sky with a storm',
+   *   images: ['base64_or_url'],
+   *   mask: 'base64_or_url_of_mask',
+   *   mode: 'fast'
+   * });
+   */
+  async generateFlux31Image(params: Flux31ImageParams): Promise<SubmitResult> {
+    if (!params.prompt) {
+      throw new Error('prompt is required for FLUX 3.1 Image');
+    }
+    assertPairedDimensions(params, 'FLUX 3.1 Image');
+    if (params.mask && (params.images === undefined || params.images === null || (Array.isArray(params.images) && params.images.length === 0))) {
+      throw new Error('mask needs images for FLUX 3.1 Image: it masks the first image');
+    }
+    return this._submitGeneration('flux-3-1-image', pick(params, MODEL_FIELDS['flux-3-1-image']));
+  }
+
+  // ==================== FLUX 3.1 (VIDEO) ====================
+
+  /**
+   * Generate a video with FLUX 3.1. The task follows from the inputs:
+   * text-to-video with no media, image-to-video with `start_frame`, or
+   * reference-to-video (and editing) with `references`, never both. `mode` is the
+   * speed/quality trade-off, not the task. Unlike FLUX 3 Video there are no
+   * keyframes, `start_video`, drafts or `generate_audio`.
+   *
+   * @param params - Video parameters
+   * @returns Task object with id and polling_url
+   *
+   * @example
+   * const task = await api.generateFlux31Video({ prompt: 'A fox runs through autumn woods', duration: 8 });
+   *
+   * @example
+   * // Edit a clip: pass it as a video reference
+   * const task = await api.generateFlux31Video({
+   *   prompt: 'Make VIDEO_1 snowy, keep the camera move',
+   *   references: [{ type: 'video', url: 'https://example.com/clip.mp4' }],
+   *   mode: 'fast'
+   * });
+   */
+  async generateFlux31Video(params: Flux31VideoParams): Promise<SubmitResult> {
+    if (!params.prompt) {
+      throw new Error('prompt is required for FLUX 3.1 Video');
+    }
+    const errors = validateFlux31VideoInputs(params);
+    if (errors.length > 0) {
+      throw new Error(`Invalid input for FLUX 3.1 Video: ${errors.join('; ')}`);
+    }
+    const payload = pick(params, MODEL_FIELDS['flux-3-1-video']);
+    if (Array.isArray(params.references)) {
+      // Each reference schema is strict too: send only type and the one source set.
+      payload.references = params.references.map((r) => pick(r, ['type', 'url', 'base64']));
+    }
+    return this._submitGeneration('flux-3-1-video', payload);
   }
 
   // ==================== UTILITY METHODS ====================
@@ -1384,6 +1567,17 @@ export type {
   VideoResolution,
   FluxVideoEditParams,
   FluxVideoUpscaleParams,
+  Flux3ImageParams,
+  Flux3ImageKleinParams,
+  Flux3AspectRatio,
+  Flux3Resolution,
+  ReferenceImages,
+  Flux31ImageParams,
+  Flux31ImageResolution,
+  Flux31BoundingBox,
+  Flux31VideoParams,
+  Flux31VideoReference,
+  Flux31VideoAspectRatio,
   ValidationResult,
   ModelConstraint,
   ModelEndpointKey,

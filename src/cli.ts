@@ -13,6 +13,8 @@
  *   bfl --flux-erase --image ./photo.jpg --mask ./mask.png
  *   bfl --flux-3-video --video-mode t2v --prompt "a fox in autumn woods" --duration 8
  *   bfl --flux-video-edit --video ./clip.mp4 --prompt "make it snow"
+ *   bfl --flux-3-1-image --prompt "a red kite over the beach" --resolution 4MP
+ *   bfl --flux-3-1-video --prompt "a fox in autumn woods" --start-frame ./fox.jpg
  *
  * Or with npm:
  *   npm run bfl -- --flux-dev --prompt "a cat" --width 1024 --height 768
@@ -29,6 +31,7 @@ import {
   imageToBase64,
   videoToBase64,
   fileToBase64,
+  audioToReferenceSource,
   validateImageUrl,
   downloadImage,
   downloadVideo,
@@ -48,6 +51,7 @@ import type {
   Flux3VideoMode,
   VideoKeyframe,
   OutputFormat,
+  Flux31VideoReference,
 } from './types/index.js';
 
 // ES module dirname equivalent
@@ -79,6 +83,8 @@ interface CliOptions {
   flux2Max?: boolean;
   flux2Klein4b?: boolean;
   flux2Klein9b?: boolean;
+  flux2ProPreview?: boolean;
+  flux2Klein9bPreview?: boolean;
   fluxDeblur?: boolean;
   fluxErase?: boolean;
   fluxOutpaint?: boolean;
@@ -86,6 +92,10 @@ interface CliOptions {
   flux3Video?: boolean;
   fluxVideoEdit?: boolean;
   fluxVideoUpscale?: boolean;
+  flux3Image?: boolean;
+  flux3ImageKlein?: boolean;
+  flux31Image?: boolean;
+  flux31Video?: boolean;
   // Common
   prompt: string[];
   seed?: number;
@@ -145,6 +155,13 @@ interface CliOptions {
   inputVideo?: string;
   creativity?: number;
   upscaleFactor?: number;
+  // FLUX 3 / 3.1
+  images?: string[];
+  startFrame?: string;
+  reference?: string[];
+  grounding?: string | boolean;
+  fast?: boolean;
+  boundingBoxes?: string;
   // Utility
   apiKey?: string;
   examples?: boolean;
@@ -271,6 +288,10 @@ ${'='.repeat(60)}
     $ bfl --flux-2-klein-4b --prompt "a red bicycle" --width 768 --height 768
     $ bfl --flux-2-klein-9b --prompt "the bicycle at night" --input-image ./bike.jpg
 
+    Preview endpoints take the same flags and run BFL's latest weights:
+    $ bfl --flux-2-pro-preview --prompt "a majestic castle on a cliff"
+    $ bfl --flux-2-klein-9b-preview --prompt "a red bicycle"
+
 --- FLUX Tools (image) ---
 
 15. Deblur - Image only, no prompt
@@ -329,32 +350,60 @@ ${'='.repeat(60)}
     $ bfl --flux-video-upscale --input-video ./clip.mp4 \\
         --upscale-factor 2 --creativity 0
 
+--- FLUX 3 / 3.1 (image) ---
+
+26. FLUX 3 Image - generate, or edit with references (the prompt decides)
+    $ bfl --flux-3-image --prompt "a lighthouse at dusk" --resolution 2k
+    $ bfl --flux-3-image --prompt "make it winter" --images ./photo.jpg \\
+        --resolution match_input
+
+27. FLUX 3 Image Klein - same request, seed and steps
+    $ bfl --flux-3-image-klein --prompt "a lighthouse at dusk" --seed 7 --steps 12
+
+28. FLUX 3.1 Image - local edit with a mask, fast mode
+    $ bfl --flux-3-1-image --prompt "replace the sky with a storm" \\
+        --images ./photo.jpg --mask ./sky_mask.png --fast
+
+29. FLUX 3.1 Image - place objects with bounding boxes
+    $ bfl --flux-3-1-image --prompt "a red kite over the beach" --resolution 4MP \\
+        --bounding-boxes '[{"desc":"red kite","bbox":[0.1,0.4,0.3,0.6]}]'
+
+--- FLUX 3.1 (video) ---
+
+30. Text-to-video / image-to-video
+    $ bfl --flux-3-1-video --prompt "a fox runs through autumn woods" --duration 8
+    $ bfl --flux-3-1-video --prompt "the fox turns its head" --start-frame ./fox.jpg
+
+31. Reference-to-video and editing (labels IMAGE_1, VIDEO_1, AUDIO_1 by type order)
+    $ bfl --flux-3-1-video --prompt "VIDEO_1 in snow, scored with AUDIO_1" \\
+        --reference video:./clip.mp4 audio:./theme.mp3 --fast
+
 --- Batch, output, utilities ---
 
-26. Batch generation - Multiple prompts
+32. Batch generation - Multiple prompts
     $ bfl --flux-dev \\
         --prompt "a red sports car" \\
         --prompt "a blue vintage car" \\
         --seed 42 --width 1024 --height 768
 
-27. Output format and directory
+33. Output format and directory
     $ bfl --flux-2-pro --prompt "logo design" \\
         --output-format webp --output-dir ./my-generations
 
-28. Webhook instead of polling
+34. Webhook instead of polling
     $ bfl --flux-2-pro --prompt "..." \\
         --webhook-url https://example.com/hook --webhook-secret s3cret
 
-29. Dry run to preview parameters
+35. Dry run to preview parameters
     $ bfl --flux-ultra --prompt "test prompt" --aspect-ratio "21:9" --dry-run
 
-30. Account and finetunes
+36. Account and finetunes
     $ bfl --credits
     $ bfl --list-finetunes
     $ bfl --finetune-details my-custom-model
     $ bfl --delete-finetune my-custom-model --yes
 
-31. Poll existing task (tasks are regional — pass the polling_url from the metadata file)
+37. Poll existing task (tasks are regional — pass the polling_url from the metadata file)
     $ bfl --get-result abc123def456 --polling-url https://api.eu2.bfl.ai/v1/get_result?id=abc123def456
 
 AUTHENTICATION OPTIONS:
@@ -393,6 +442,8 @@ const MODEL_FLAGS: Record<string, ModelEndpointKey> = {
   flux2Max: 'flux-2-max',
   flux2Klein4b: 'flux-2-klein-4b',
   flux2Klein9b: 'flux-2-klein-9b',
+  flux2ProPreview: 'flux-2-pro-preview',
+  flux2Klein9bPreview: 'flux-2-klein-9b-preview',
   fluxDeblur: 'flux-deblur',
   fluxErase: 'flux-erase',
   fluxOutpaint: 'flux-outpaint',
@@ -400,6 +451,10 @@ const MODEL_FLAGS: Record<string, ModelEndpointKey> = {
   flux3Video: 'flux-3-video',
   fluxVideoEdit: 'flux-video-edit',
   fluxVideoUpscale: 'flux-video-upscale',
+  flux3Image: 'flux-3-image',
+  flux3ImageKlein: 'flux-3-image-klein',
+  flux31Image: 'flux-3-1-image',
+  flux31Video: 'flux-3-1-video',
 };
 
 /**
@@ -535,6 +590,7 @@ function addModelParams(model: ModelEndpointKey, params: GenerationParams, optio
       break;
     case 'flux-2-pro':
     case 'flux-2-max':
+    case 'flux-2-pro-preview':
       put(params, options, 'width', 'width');
       put(params, options, 'height', 'height');
       put(params, options, 'disablePup', 'disable_pup');
@@ -548,6 +604,7 @@ function addModelParams(model: ModelEndpointKey, params: GenerationParams, optio
       break;
     case 'flux-2-klein-4b':
     case 'flux-2-klein-9b':
+    case 'flux-2-klein-9b-preview':
       put(params, options, 'width', 'width');
       put(params, options, 'height', 'height');
       break;
@@ -583,7 +640,86 @@ function addModelParams(model: ModelEndpointKey, params: GenerationParams, optio
       put(params, options, 'creativity', 'creativity');
       put(params, options, 'upscaleFactor', 'upscale_factor');
       break;
+    case 'flux-3-image':
+      put(params, options, 'aspectRatio', 'aspect_ratio');
+      put(params, options, 'resolution', 'resolution');
+      put(params, options, 'width', 'width');
+      put(params, options, 'height', 'height');
+      if (options.grounding !== undefined) params.grounding = groundingFlag(options.grounding);
+      break;
+    case 'flux-3-image-klein':
+      put(params, options, 'aspectRatio', 'aspect_ratio');
+      put(params, options, 'resolution', 'resolution');
+      put(params, options, 'width', 'width');
+      put(params, options, 'height', 'height');
+      put(params, options, 'steps', 'steps');
+      break;
+    case 'flux-3-1-image':
+      put(params, options, 'aspectRatio', 'aspect_ratio');
+      put(params, options, 'resolution', 'resolution');
+      put(params, options, 'width', 'width');
+      put(params, options, 'height', 'height');
+      if (options.grounding !== undefined) {
+        params.grounding = options.grounding === false ? 'off' : options.grounding;
+      }
+      if (options.fast) params.mode = 'fast';
+      if (options.boundingBoxes !== undefined) params.bounding_boxes = parseBoundingBoxes(options.boundingBoxes);
+      break;
+    case 'flux-3-1-video':
+      put(params, options, 'aspectRatio', 'aspect_ratio');
+      put(params, options, 'resolution', 'resolution');
+      if (options.fast) params.mode = 'fast';
+      if (options.duration !== undefined) {
+        params.duration = options.duration === 'auto' ? 'auto' : parseInt(options.duration, 10);
+      }
+      break;
   }
+}
+
+/**
+ * FLUX 3 Image's `grounding` is a boolean; the CLI shares `--grounding <mode>`
+ * with FLUX 3.1 (auto / force / off), so map on/off here and refuse the rest.
+ */
+function groundingFlag(value: string | boolean): boolean {
+  if (value === false || value === 'off') return false;
+  if (value === true || value === 'on') return true;
+  throw new Error(`Invalid input: --grounding for FLUX 3 Image is on or off (got "${String(value)}")`);
+}
+
+/**
+ * `--bounding-boxes` takes a JSON array inline or a path to a .json file holding one.
+ */
+function parseBoundingBoxes(value: string): unknown[] {
+  const text = value.trim().startsWith('[') ? value : readFileSync(value, 'utf8');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid input: --bounding-boxes is not valid JSON (${(error as Error).message})`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('Invalid input: --bounding-boxes must be a JSON array of boxes');
+  }
+  return parsed;
+}
+
+/**
+ * Parse one --reference spec, `type:path-or-url` with type image, video or audio,
+ * into a FLUX 3.1 Video reference. Images are base64-encoded (as every other
+ * image input is); video and audio URLs pass through, local files are encoded.
+ */
+async function parseReference(spec: string): Promise<Flux31VideoReference> {
+  const m = /^(image|video|audio):(.+)$/.exec(spec);
+  if (!m) {
+    // Name only the prefix: the rest may be a URL whose query string is a signature.
+    const prefix = spec.includes(':') ? `${spec.slice(0, spec.indexOf(':'))}:` : '(no type)';
+    throw new Error(`Invalid input: --reference ${prefix} must be image:<path|url>, video:<path|url> or audio:<path|url>`);
+  }
+  const [, type, source] = m as unknown as [string, Flux31VideoReference['type'], string];
+  if (type === 'image') return { type, base64: await imageToBase64(source) };
+  if (type === 'audio') return { type, ...(await audioToReferenceSource(source)) };
+  const video = await videoToBase64(source);
+  return video.startsWith('http://') || video.startsWith('https://') ? { type, url: video } : { type, base64: video };
 }
 
 /**
@@ -603,6 +739,7 @@ const IMAGE_INPUTS: { option: keyof CliOptions; param: string; label: string }[]
   { option: 'inputImage8', param: 'input_image_8', label: 'input image 8' },
   { option: 'person', param: 'person', label: 'person image' },
   { option: 'garment', param: 'garment', label: 'garment image' },
+  { option: 'startFrame', param: 'start_frame', label: 'start frame' },
 ];
 
 /**
@@ -662,6 +799,22 @@ async function addMediaInputs(params: GenerationParams, options: CliOptions): Pr
     }
     params.keyframes = frames.length === 1 && typeof frames[0] === 'string' ? frames[0] : frames;
   }
+  if (options.images && options.images.length > 0) {
+    logger.info(`Converting ${options.images.length} image(s) to base64...`);
+    const images: string[] = [];
+    for (const input of options.images) {
+      images.push(await imageToBase64(input));
+    }
+    params.images = images;
+  }
+  if (options.reference && options.reference.length > 0) {
+    logger.info(`Preparing ${options.reference.length} reference(s)...`);
+    const references: Flux31VideoReference[] = [];
+    for (const spec of options.reference) {
+      references.push(await parseReference(spec));
+    }
+    params.references = references;
+  }
   if (options.draftCache) {
     logger.info('Preparing draft cache...');
     params.draft_cache = await prepareDraftCache(options.draftCache);
@@ -720,6 +873,18 @@ async function submit(
       return api.editVideo(params as unknown as Parameters<typeof api.editVideo>[0]);
     case 'flux-video-upscale':
       return api.upscaleVideo(params as unknown as Parameters<typeof api.upscaleVideo>[0]);
+    case 'flux-2-pro-preview':
+      return api.generateFlux2ProPreview(params as unknown as Parameters<typeof api.generateFlux2ProPreview>[0]);
+    case 'flux-2-klein-9b-preview':
+      return api.generateFlux2Klein9bPreview(params as unknown as Parameters<typeof api.generateFlux2Klein9bPreview>[0]);
+    case 'flux-3-image':
+      return api.generateFlux3Image(params as unknown as Parameters<typeof api.generateFlux3Image>[0]);
+    case 'flux-3-image-klein':
+      return api.generateFlux3ImageKlein(params as unknown as Parameters<typeof api.generateFlux3ImageKlein>[0]);
+    case 'flux-3-1-image':
+      return api.generateFlux31Image(params as unknown as Parameters<typeof api.generateFlux31Image>[0]);
+    case 'flux-3-1-video':
+      return api.generateFlux31Video(params as unknown as Parameters<typeof api.generateFlux31Video>[0]);
   }
 }
 
@@ -732,6 +897,23 @@ function summarizeParams(params: GenerationParams): string {
     null,
     2
   );
+}
+
+/**
+ * Image format named by a result URL's path extension, or undefined. Only the
+ * path is read; the signed query string is not.
+ */
+function formatFromUrl(url: unknown): OutputFormat | undefined {
+  if (typeof url !== 'string') return undefined;
+  try {
+    const ext = path.extname(new URL(url).pathname).toLowerCase();
+    if (ext === '.jpg' || ext === '.jpeg') return 'jpeg';
+    if (ext === '.png') return 'png';
+    if (ext === '.webp') return 'webp';
+  } catch {
+    // not a URL: fall through to the default
+  }
+  return undefined;
 }
 
 /**
@@ -806,7 +988,12 @@ async function generate(
     await ensureDirectory(modelDir);
 
     // Extension: video is always mp4; images follow the requested or server-default format
-    const format = (params.output_format as OutputFormat | undefined) || info.defaultOutputFormat || 'jpeg';
+    // A model with no output_format field (FLUX 3 Image) is named from the result URL's path.
+    const format =
+      (params.output_format as OutputFormat | undefined) ||
+      info.defaultOutputFormat ||
+      formatFromUrl(result.result?.sample) ||
+      'jpeg';
     const extension = info.media === 'video' ? 'mp4' : format === 'jpeg' ? 'jpg' : format;
     const stem = promptToFilename(prompt || model);
     const outputFilename = generateTimestampedFilename(stem, extension);
@@ -926,6 +1113,13 @@ function validateInputs(model: ModelEndpointKey, options: CliOptions): void {
     }
   }
 
+  if (model === 'flux-pro-fill-finetuned') {
+    logger.warn('FLUX.1 Fill [pro] finetune was retired by BFL (no migration path); expect the request to be refused');
+  }
+  if (model === 'flux-2-pro-preview' || model === 'flux-2-klein-9b-preview') {
+    logger.warn(`${MODELS[model].label} runs BFL's latest weights and can change without notice; use the non-preview model for reproducible output`);
+  }
+
   if (errors.length > 0) {
     throw new Error(`Invalid input:\n  - ${errors.join('\n  - ')}`);
   }
@@ -958,13 +1152,19 @@ async function main(): Promise<void> {
     .option('--flux-2-max', 'FLUX.2 [max] (highest quality, up to 8 references)')
     .option('--flux-2-klein-4b', 'FLUX.2 [klein] 4B (fastest, up to 4 references)')
     .option('--flux-2-klein-9b', 'FLUX.2 [klein] 9B (fast, up to 4 references)')
+    .option('--flux-2-pro-preview', 'FLUX.2 [pro] preview (latest weights; output can change)')
+    .option('--flux-2-klein-9b-preview', 'FLUX.2 [klein] 9B preview (latest weights; output can change)')
     .option('--flux-deblur', 'FLUX Deblur (image only)')
     .option('--flux-erase', 'FLUX Erase (remove masked object)')
     .option('--flux-outpaint', 'FLUX Outpaint (place image on a larger canvas)')
     .option('--flux-vto', 'FLUX Virtual Try-On (person + garment)')
     .option('--flux-3-video', 'FLUX 3 Video (t2v / i2v / v2v / draft_enhance)')
     .option('--flux-video-edit', 'FLUX Video Edit (video + instruction)')
-    .option('--flux-video-upscale', 'FLUX Video Upscale');
+    .option('--flux-video-upscale', 'FLUX Video Upscale')
+    .option('--flux-3-image', 'FLUX 3 Image (generate or edit, up to 10 references)')
+    .option('--flux-3-image-klein', 'FLUX 3 Image Klein (open-weights 5.6B; seed, steps)')
+    .option('--flux-3-1-image', 'FLUX 3.1 Image (edit, mask, bounding boxes, up to 16 MP)')
+    .option('--flux-3-1-video', 'FLUX 3.1 Video (text, start frame, or image/video/audio references)');
 
   // Common parameters
   program
@@ -972,7 +1172,7 @@ async function main(): Promise<void> {
     .option('--seed <number>', 'Random seed for reproducibility', parseInt)
     .option(
       '--safety-tolerance <number>',
-      'Content moderation level (0-6 FLUX.1, 0-5 FLUX.2/tools, 0-4 video; default: 2)',
+      'Harm moderation tolerance 0-6 (default 2; BFL caps it at 4 without an approved organization moderation policy)',
       parseInt
     )
     .option('--output-format <format>', 'Output format: jpeg, png or webp (image models)')
@@ -1035,13 +1235,23 @@ async function main(): Promise<void> {
     .option('--start-video <path>', 'v2v: video to continue (file path or URL)')
     .option('--draft-cache <path>', 'draft_enhance: the draft .bin file (or its URL)')
     .option('--duration <seconds>', 'Video duration in whole seconds (5-20; v2v 5-15) or auto')
-    .option('--resolution <tier>', 'Video resolution: hd (default), fhd, qhd, uhd')
+    .option('--resolution <tier>', 'Video: hd (default), fhd, qhd, uhd. FLUX 3 Image: 768sq, 1k, 1.5k, 2k, 4k. FLUX 3.1 Image: 1MP-16MP, 1k/2k/4k, hd-uhd, auto')
     .option('--no-audio', 'Do not generate synchronized audio')
     .option('--draft', 'Fast draft render; returns a draft_cache for later enhancement')
     .option('--video <path>', 'Video Edit: video to edit (file path or URL)')
     .option('--input-video <path>', 'Video Upscale: video to upscale (file path or URL)')
     .option('--creativity <0|1>', 'Video Upscale: 0 preserve source, 1 enhance detail (default: 1)', parseInt)
     .option('--upscale-factor <number>', 'Video Upscale: 1.5-3 (default: 2)', parseFloat);
+
+  // FLUX 3 / 3.1
+  program
+    .option('--images <path...>', 'FLUX 3 / 3.1 Image: reference or input images, 1-10 (file paths or URLs)')
+    .option('--start-frame <path>', 'FLUX 3.1 Video: first frame (image to video)')
+    .option('--reference <spec...>', 'FLUX 3.1 Video: 1-8 references as image:<path>, video:<path> or audio:<path>')
+    .option('--grounding <mode>', 'Web grounding: FLUX 3 Image on/off (default on); FLUX 3.1 Image auto/force/off (default off)')
+    .option('--no-grounding', 'Turn web grounding off (FLUX 3 / 3.1 Image)')
+    .option('--fast', 'FLUX 3.1 Image / Video: fast mode instead of quality')
+    .option('--bounding-boxes <json|file>', 'FLUX 3.1 Image: JSON array of boxes, or a .json file holding one');
 
   // Utility options
   program

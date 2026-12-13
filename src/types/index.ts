@@ -4,7 +4,7 @@
  * Comprehensive TypeScript types for the Black Forest Labs API wrapper.
  *
  * Parameter types mirror the request schemas published at
- * https://api.bfl.ai/openapi.json (snapshot: docs/openapi-snapshot-2026-09-20.json).
+ * https://api.bfl.ai/openapi.json (snapshot: docs/openapi-snapshot-2026-12-13.json).
  * Types are split by *schema*, not by model: two models that share a request
  * schema share a params type (e.g. FLUX.2 [pro] and [max] both use Flux2ProParams),
  * and two models with the same marketing family but different schemas get
@@ -46,6 +46,8 @@ export type ModelEndpointKey =
   | 'flux-2-max'
   | 'flux-2-klein-4b'
   | 'flux-2-klein-9b'
+  | 'flux-2-pro-preview'
+  | 'flux-2-klein-9b-preview'
   // FLUX Tools (image)
   | 'flux-deblur'
   | 'flux-erase'
@@ -54,7 +56,13 @@ export type ModelEndpointKey =
   // FLUX 3 (video)
   | 'flux-3-video'
   | 'flux-video-edit'
-  | 'flux-video-upscale';
+  | 'flux-video-upscale'
+  // FLUX 3 / 3.1 (image)
+  | 'flux-3-image'
+  | 'flux-3-image-klein'
+  | 'flux-3-1-image'
+  // FLUX 3.1 (video)
+  | 'flux-3-1-video';
 
 /** What kind of media an endpoint produces. Drives download/extension logic. */
 export type MediaKind = 'image' | 'video';
@@ -174,7 +182,10 @@ export interface BaseGenerationParams extends CommonRequestFields {
   prompt: string;
   /** Random seed for reproducibility */
   seed?: number;
-  /** Content moderation level (0–6 for FLUX.1, 0–5 for FLUX.2 / tools) */
+  /**
+   * Harm moderation tolerance, 0 (strictest) to 6. BFL caps it at 4 unless the
+   * organization has an approved moderation policy; above that the server decides.
+   */
   safety_tolerance?: number;
   /** Output format: 'jpeg', 'png' or 'webp' */
   output_format?: OutputFormat;
@@ -232,7 +243,7 @@ export interface FluxProUltraParams extends BaseGenerationParams {
  * Parameters for FLUX 1.1 [pro] Ultra with a fine-tuned model.
  * Same surface as Ultra minus `raw`, plus the finetune pair.
  */
-export interface FluxProUltraFinetunedParams extends Omit<FluxProUltraParams, 'raw' | 'user'> {
+export interface FluxProUltraFinetunedParams extends Omit<FluxProUltraParams, 'raw'> {
   /** ID of the fine-tuned model (required) */
   finetune_id: string;
   /** Finetune strength (0.0-2.0, default 1.2) */
@@ -398,7 +409,7 @@ export interface FluxDeblurParams extends CommonRequestFields {
   image: string;
   /** Random seed for reproducibility */
   seed?: number;
-  /** Content moderation level (0-5) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
   /** Output format (default png) */
   output_format?: OutputFormat;
@@ -416,7 +427,7 @@ export interface FluxEraseParams extends CommonRequestFields {
   dilate_pixels?: number;
   /** Random seed for reproducibility */
   seed?: number;
-  /** Content moderation level (0-5) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
   /** Output format (default png) */
   output_format?: OutputFormat;
@@ -436,7 +447,7 @@ export interface FluxOutpaintParams extends CommonRequestFields {
   height: number;
   /** Crop the input to the canvas if it extends beyond the edges instead of erroring */
   auto_crop?: boolean;
-  /** Content moderation level (0-5) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
   /** Output format (default png) */
   output_format?: OutputFormat;
@@ -464,7 +475,7 @@ export interface FluxVtoParams extends CommonRequestFields {
   garment: string;
   /** Random seed for reproducibility */
   seed?: number;
-  /** Content moderation level (0-5) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
   /** Output format (default jpeg) */
   output_format?: OutputFormat;
@@ -501,7 +512,7 @@ export interface Flux3VideoBaseParams {
   version?: 'latest';
   /** Generate synchronized audio (default true) */
   generate_audio?: boolean;
-  /** Content moderation level (0-4) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
   /** Fast preview that returns a `draft_cache` URL in the result for later draft_enhance */
   draft?: boolean;
@@ -535,7 +546,7 @@ export interface Flux3VideoDraftEnhanceParams {
   draft_cache: string;
   /** Output resolution tier (default fhd for this mode) */
   resolution?: VideoResolution;
-  /** Content moderation level (0-4) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
 }
 
@@ -559,7 +570,7 @@ export interface FluxVideoEditParams {
   video: string;
   /** Edit instruction, 1–4096 chars (required) */
   prompt: string;
-  /** Content moderation level (0-4) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
 }
 
@@ -575,7 +586,180 @@ export interface FluxVideoUpscaleParams extends CommonRequestFields {
   creativity?: 0 | 1;
   /** Scale factor (1.5–3, default 2); capped at a 13.75 MP frame */
   upscale_factor?: number;
-  /** Content moderation level (0-4) */
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
+  safety_tolerance?: number;
+}
+
+// ---------- FLUX 3 / FLUX 3.1 (image) ----------
+
+/** The fifteen preset aspect ratios shared by FLUX 3 Image, FLUX 3 Image Klein and FLUX 3.1 Image. */
+export type Flux3AspectRatio =
+  | '21:9' | '2:1' | '16:9' | '3:2' | '7:5' | '4:3' | '5:4' | '1:1'
+  | '4:5' | '3:4' | '5:7' | '2:3' | '9:16' | '1:2' | '9:21';
+
+/** Equal-pixel-area size tiers of FLUX 3 Image and Klein. */
+export type Flux3Resolution = '768sq' | '1k' | '1.5k' | '2k' | '4k';
+
+/** One reference image or several (1-10), each an http(s) URL or base64. */
+export type ReferenceImages = string | string[];
+
+/**
+ * Parameters for FLUX 3 Image (schema `Flux3ImageInputs`, strict).
+ * One endpoint for generation and editing: the prompt decides. Bounding boxes,
+ * if any, go in the prompt as a JSON list; there is no field for them here.
+ * No seed, no output_format and no webhook fields on this schema.
+ */
+export interface Flux3ImageParams {
+  /** Opaque end-user identifier (1–256 chars) */
+  user?: string;
+  /** Free-form prompt describing the image (required) */
+  prompt: string;
+  /** Optional reference image(s) the prompt edits or draws from, 1-10 */
+  images?: ReferenceImages;
+  /** Output aspect ratio (default 'auto') */
+  aspect_ratio?: Flux3AspectRatio | 'auto';
+  /** Size tier (default '1k'); 'match_input' keeps the first reference's size (edits only) */
+  resolution?: Flux3Resolution | 'match_input';
+  /** Exact width in pixels, 256-6256; set together with height. Overrides resolution and aspect_ratio. */
+  width?: number;
+  /** Exact height in pixels, 256-6256; width × height ≤ 16,822,272 (≤ 4,194,304 with references) */
+  height?: number;
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
+  safety_tolerance?: number;
+  /** Ground the prompt in web and image search (default true) */
+  grounding?: boolean;
+  /** Endpoint version; only 'latest' is published */
+  version?: 'latest';
+}
+
+/**
+ * Parameters for FLUX 3 Image Klein (schema `Flux3ImageKleinInputs`, strict).
+ * The open-weights 5.6B sibling of FLUX 3 Image. Adds `seed`, `steps` and
+ * `output_format`; has no `grounding` or `version`, and no `match_input` tier.
+ */
+export interface Flux3ImageKleinParams {
+  /** Opaque end-user identifier (1–256 chars) */
+  user?: string;
+  /** Free-form prompt describing the image (required) */
+  prompt: string;
+  /** Optional reference image(s), 1-10; the first is the image being edited */
+  images?: ReferenceImages;
+  /** Output aspect ratio (default 'auto') */
+  aspect_ratio?: Flux3AspectRatio | 'auto';
+  /** Size tier; omitted: '1k' for text-to-image, the first reference's size for edits */
+  resolution?: Flux3Resolution;
+  /** Exact width in pixels, 64-6256; set together with height */
+  width?: number;
+  /** Exact height in pixels, 64-6256; width × height ≤ 16,822,272 */
+  height?: number;
+  /** Seed for reproducibility (0 to 4294967295) */
+  seed?: number;
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
+  safety_tolerance?: number;
+  /** 'jpeg' (default) or 'png' */
+  output_format?: 'jpeg' | 'png';
+  /** Denoising steps, 1-16 (default 16) */
+  steps?: number;
+}
+
+/**
+ * One object placement for FLUX 3.1 Image. Coordinates are `[y_min, x_min,
+ * y_max, x_max]`, 0-1 from the top-left. Use `bbox` for generation; for edits
+ * use `from` with `src_bbox` / `tgt_bbox`.
+ */
+export interface Flux31BoundingBox {
+  /** Name of the object (≤64 chars; default `obj_N`) */
+  id?: string;
+  /** Description of the object (≤1000 chars) */
+  desc?: string;
+  /** Box in the output */
+  bbox?: number[];
+  /** Edits: `ref_image_N` for an object from input image N, or `target` for a new object */
+  from?: string;
+  /** Edits: box of the object in its input image */
+  src_bbox?: number[];
+  /** Edits: box of the object in the output */
+  tgt_bbox?: number[];
+}
+
+/** Output size of FLUX 3.1 Image. */
+export type Flux31ImageResolution =
+  | '1MP' | '2MP' | '4MP' | '8MP' | '12MP' | '16MP'
+  | '1k' | '2k' | '4k'
+  | 'hd' | 'fhd' | 'qhd' | 'uhd'
+  | 'match_first_image' | 'auto';
+
+/**
+ * Parameters for FLUX 3.1 Image (schema `Flux31ImageInputs`, strict).
+ * Text-to-image, or editing with up to 10 images (9 with a `mask`).
+ */
+export interface Flux31ImageParams extends CommonRequestFields {
+  /** Free-form prompt describing the image (required) */
+  prompt: string;
+  /** Input image(s), up to 10 (9 with `mask`): URL or base64, 20 MB each */
+  images?: ReferenceImages;
+  /** Local-edit mask for image 1: white may change, black is kept. Counts as image 10. */
+  mask?: string;
+  /** Output aspect ratio (default 'auto'); 'match_first_image' uses image 1's */
+  aspect_ratio?: Flux3AspectRatio | 'match_first_image' | 'auto';
+  /** Output size (default 'auto') */
+  resolution?: Flux31ImageResolution;
+  /** Width in pixels; set together with height. 250,000-16,822,272 pixels, aspect within 8:1. */
+  width?: number;
+  /** Height in pixels; set together with width */
+  height?: number;
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
+  safety_tolerance?: number;
+  /** Web lookups for references and facts (default 'off') */
+  grounding?: 'auto' | 'force' | 'off';
+  /** Object placements, at most 32 */
+  bounding_boxes?: Flux31BoundingBox[];
+  /** Endpoint version; only 'latest' is published */
+  version?: 'latest';
+  /** Speed/quality trade-off (default 'quality') */
+  mode?: 'fast' | 'quality';
+  /** 'jpeg' (default) or 'png' */
+  output_format?: 'jpeg' | 'png';
+}
+
+// ---------- FLUX 3.1 (video) ----------
+
+/** One FLUX 3.1 Video reference: an image, video or audio, by URL or base64 (set one). */
+export interface Flux31VideoReference {
+  type: 'image' | 'video' | 'audio';
+  /** Public http(s) URL */
+  url?: string;
+  /** Raw base64 or a data URI; an audio data URI's mime type sets the format (raw base64 audio is read as wav) */
+  base64?: string;
+}
+
+/** FLUX 3.1 Video aspect ratios (the FLUX 3 Video set) or 'auto'. */
+export type Flux31VideoAspectRatio = VideoAspectRatio;
+
+/**
+ * Parameters for FLUX 3.1 Video (schema `Flux31VideoInputs`, strict).
+ * One body for every task: text-to-video with no media, image-to-video with
+ * `start_frame`, or reference-to-video with `references` — never both. There is
+ * no task `mode` discriminator as in FLUX 3 Video; `mode` here is fast/quality.
+ */
+export interface Flux31VideoParams extends CommonRequestFields {
+  /** Free-form prompt describing the video (required) */
+  prompt: string;
+  /** Speed/quality trade-off (default 'quality') */
+  mode?: 'fast' | 'quality';
+  /** Image-to-video: the first frame, URL or base64. Not with `references`. */
+  start_frame?: string;
+  /** Reference-to-video: 1-8 references (images, videos, audio). Not with `start_frame`. */
+  references?: Flux31VideoReference[];
+  /** Output aspect ratio (default 'auto') */
+  aspect_ratio?: Flux31VideoAspectRatio;
+  /** Whole seconds, 5-20, or 'auto' (default) */
+  duration?: number | 'auto';
+  /** Resolution class (default 'hd'); fhd/qhd/uhd are finished by the upsampler */
+  resolution?: VideoResolution;
+  /** Endpoint version; only 'latest' is published */
+  version?: 'latest';
+  /** Harm moderation tolerance, 0-6 (4 without an approved organization moderation policy) */
   safety_tolerance?: number;
 }
 

@@ -48,9 +48,9 @@ an unset one.
 
 `user`, `webhook_url` and `webhook_secret` ride on `CommonRequestFields` and are
 included in `MODEL_FIELDS` for every model whose schema declares them. Two do
-not: `flux-3-video` and `flux-video-edit` have no webhook fields, and
-`flux-ultra-finetuned` has no `user` (all three confirmed against the spec by
-the drift check).
+not: `flux-3-video` and `flux-video-edit` have no webhook fields. (Until the
+2026-12-13 spec `flux-ultra-finetuned` had no `user` either; it does now. The
+drift check found it.) FLUX 3 Image and Klein have no webhook fields.
 
 ## 3. Polling knows the full status vocabulary
 
@@ -111,8 +111,8 @@ the spec says otherwise, in every mode.
 model, requires the request schema's property set to equal `MODEL_FIELDS`
 exactly, every stated range/enum to match `MODEL_CONSTRAINTS`, and the
 `output_format` default to match `MODELS`. It runs in CI ahead of the tests,
-and `--control` seeds five kinds of drift into a copy of the spec and requires
-each to be caught — a check that cannot fail proves nothing.
+and `--control` seeds six kinds of drift into a copy of the spec and requires
+each to be caught (#18 added the sixth, a new path) — a check that cannot fail proves nothing.
 
 **Why:** 1.7.1 shipped in December 2025 with `prompt_upsampling` on flux-2-pro,
 which the API had already replaced, and with `webp` rejected client-side while
@@ -149,6 +149,9 @@ Deliberately not added: `flux-2-pro-preview` and `flux-2-klein-9b-preview`
 production use, prefer" the non-preview), and `flux-tools/vto-v1` (superseded by
 v2 with an identical request shape). Any of the three is a one-line `MODELS`
 entry plus a params type if wanted later.
+
+*Superseded in 2.1 for the previews (#20):* both were added on request. `vto-v1`
+is still left out and is now recorded in the drift check's `NOT_WRAPPED`.
 
 ## 9. Version
 
@@ -395,3 +398,81 @@ rule. **Breaks if** a new secret-bearing parameter is added without being named 
 `recordSafeValue` also recurses into plain objects (by key, so a nested secret is still
 named) and unwraps `URL` instances; every CLI param is flat today, and stability-ai-api's
 round-5 review showed the gap on the same helper there.
+
+## 18. The drift check covers endpoints, not just fields
+
+Until 2.1 the check walked `MODELS` and compared each model's schema. A path the
+wrapper did not know was never looked at. FLUX 3 Image (2026-10-01), Klein
+(10-15), 3.1 Image (12-03) and 3.1 Video (12-09) were all in the spec while every
+run passed. The check now requires each spec path to be wrapped (`MODELS`), a
+utility the class calls (`UTILITY_PATHS`), or listed in `NOT_WRAPPED` with a
+reason. Anything else is a FAIL. `--control` seeds a fake path to prove it fires.
+
+**Why a FAIL, not INFO:** a new field is already a FAIL (#6), and a new endpoint
+is the same event at a larger size. INFO lines are not read in CI.
+
+**Breaks if:** BFL publishes paths that are not generation endpoints (an admin
+route, say). Each such path goes in `NOT_WRAPPED` with its reason; the cost is
+one line per path.
+
+## 19. `safety_tolerance` validates 0–6 everywhere, though most accounts get 4
+
+The 2026-12-13 spec raised every schema's `maximum` to 6 (FLUX.2 and the tools
+were 5, video was 4) and changed every description to: "Without an approved
+organization moderation policy the maximum is 4." So the real ceiling depends on
+the account, and the wrapper cannot see the account.
+
+The wrapper validates against the schema, 0–6, one constant
+(`SAFETY_TOLERANCE` in `config.ts`) for every model. The server enforces the
+account's cap. The alternative, a client-side 4, would refuse 5 and 6 to the
+organizations BFL lets use them. A per-account setting would be configuration
+the wrapper cannot verify. The README says what a refused 5 or 6 means.
+
+**Breaks if:** BFL makes the per-model maxima differ again. The drift check
+compares every model's maximum to its schema, so a divergence fails CI.
+
+## 20. 2.1 endpoint set and naming
+
+Added: FLUX 3 Image (`/v1/flux-3-image`), FLUX 3 Image Klein
+(`/v1/flux-3-image-klein`), FLUX 3.1 Image (`/v1/flux-3.1-image`), FLUX 3.1
+Video (`/v1/flux-3.1-video`), and the two FLUX.2 preview endpoints.
+
+The request was for "BFL's two new preview endpoints". BFL's release notes for
+September to December 2026 announce no preview endpoint. The two preview
+endpoints in the spec, `flux-2-pro-preview` and `flux-2-klein-9b-preview`, were
+already in the 2026-09-20 snapshot and left out by #8. They are new to the SDK,
+not to BFL. They were taken as the intended pair. **If a different pair was
+meant, this is the decision to revisit.**
+
+Keys follow the existing rule that a model key equals its CLI flag:
+`flux-3-1-image`, `flux-3-1-video` (a `.` in a flag reads badly and commander
+camel-cases around it). The request paths keep BFL's `3.1`. Each new schema gets
+its own params type (#1). FLUX 3.1 Video is not folded into `Flux3VideoParams`:
+it has no task `mode` discriminator (its `mode` is fast/quality), and keyframes,
+`start_video`, drafts and `generate_audio` are gone.
+
+Rules that span fields are checked before submit, because the per-field table
+cannot express them. They are read from the schema descriptions: paired
+`width`/`height`, pixel-area limits, image counts (9 with a `mask` on 3.1),
+`start_frame` against `references`, and one source per reference. The spec
+encodes none of them as `minimum`/`maximum`, so the drift check cannot compare
+them. If BFL changes the prose, these go stale silently. That is the cost of
+validating them.
+
+FLUX 3 Image has no `output_format`, so `MODELS` declares no default for it. The
+CLI takes the file extension from the result URL's path and falls back to `.jpg`.
+This has not been checked against a live result. `[VERIFY]` on the first live run.
+
+## 21. A retired endpoint is deprecated, not removed
+
+`/v1/flux-pro-1.0-fill-finetuned` is absent from the 2026-12-13 spec. BFL's
+deprecation notice of 2025-10-31 retired it with no migration path. Removing
+`generateFluxProFillFinetuned`, its type and its CLI flag would be a breaking
+change in a minor release. So 2.1 marks it `@deprecated`, warns on the CLI, and
+lists it in the drift check's `RETIRED_MODELS` (INFO, not FAIL). Removal belongs
+to the next major.
+
+The same 2025-10-31 notice also lists `flux-pro-1.1-ultra-finetuned`, which the
+2026-12-13 spec still carries (and has just given a `user` field). The wrapper
+keeps it as supported until the spec drops it.
+

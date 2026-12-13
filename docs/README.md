@@ -6,7 +6,8 @@ What lives here, and which files are ours.
 |---|---|---|
 | `DECISIONS.md` | ours | The design decisions behind 2.0, with the reasoning and what breaks if the reasoning stops holding. Start here. |
 | `LIVE-BATTERY-2026-09-21.md` | ours | Record of two full live runs against the production API — every endpoint, with cost, latency, and the defects each run surfaced. |
-| `openapi-snapshot-2026-09-20.json` | BFL | Snapshot of `https://api.bfl.ai/openapi.json` at the date 2.0 was built against. `scripts/check-spec-drift.ts --snapshot` uses it as the offline baseline. |
+| `openapi-snapshot-2026-12-13.json` | BFL | Snapshot of `https://api.bfl.ai/openapi.json` that 2.1 was built against. `npm run check:spec:snapshot` uses it as the offline baseline. |
+| `openapi-snapshot-2026-09-20.json` | BFL | The snapshot 2.0 was built against. Kept as the record of that baseline. |
 | `flux-2-klein-4b.md`, `flux-2-klein-9b.md`, `flux-2-max-img.md`, `flux-3-video.md`, `flux-3-video-edit.md`, `flux-3-video-upscale.md`, `flux-deblur.md`, `flux-erase.md`, `flux-outpaint.md`, `flux-virtual-try-on.md` | BFL | Vendor reference pages for the endpoints that were new in 2.0, snapshotted as received. **Not maintained by us and not authoritative.** |
 
 ## The vendor pages are reference, not truth

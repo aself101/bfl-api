@@ -312,8 +312,11 @@ export function recordSafeValue(v: unknown): unknown {
 /** Parameters whose values are secrets whatever their shape (round-5 review). */
 const SECRET_PARAM_KEYS: ReadonlySet<string> = new Set(['webhook_secret']);
 
-/** Free text recorded in full: eliding a long prompt as "base64" hides the record's point. */
-const TEXT_PARAM_KEYS: ReadonlySet<string> = new Set(['prompt']);
+/**
+ * Free text recorded in full: eliding a long prompt as "base64" hides the record's point.
+ * `desc` is a FLUX 3.1 bounding box's object description (up to 1000 chars).
+ */
+const TEXT_PARAM_KEYS: ReadonlySet<string> = new Set(['prompt', 'desc']);
 
 /**
  * A named parameter as recorded in the dry-run line and metadata `parameters`.
@@ -759,6 +762,58 @@ export async function videoToBase64(input: string): Promise<string> {
   }
   await validateVideoPath(input);
   return await fileToBase64(input);
+}
+
+/** Server-side ceiling for an uploaded audio reference (FLUX 3.1 Video: 20 MB). */
+export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Audio file extension → mime type. FLUX 3.1 Video reads an audio data URI's mime
+ * type as the file format and raw base64 as wav, so a local file is sent as a
+ * data URI. The list is the common container set; BFL does not publish one.
+ */
+export const AUDIO_MIME_TYPES: Readonly<Record<string, string>> = {
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+};
+
+/**
+ * Prepare an audio input for FLUX 3.1 Video references. An HTTP(S) URL is
+ * SSRF-validated and returned as-is (the API accepts URLs); a local file must be
+ * non-empty, at most 20 MB and carry a known extension, and becomes a data URI.
+ *
+ * @param input - File path or HTTP(S) URL
+ * @returns `{ url }` for a URL, `{ base64 }` (a data URI) for a local file
+ */
+export async function audioToReferenceSource(input: string): Promise<{ url: string } | { base64: string }> {
+  if (input.startsWith('http://') || input.startsWith('https://')) {
+    await validateImageUrl(input);
+    return { url: input };
+  }
+  const ext = path.extname(input).toLowerCase();
+  const mime = AUDIO_MIME_TYPES[ext];
+  if (!mime) {
+    throw new Error(
+      `Unsupported audio file type '${ext || '(none)'}': ${input} (expected ${Object.keys(AUDIO_MIME_TYPES).join(', ')})`
+    );
+  }
+  let size: number;
+  try {
+    size = (await fs.stat(input)).size;
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (err.code === 'ENOENT') throw new Error(`Audio file not found: ${input}`);
+    throw error;
+  }
+  if (size === 0) throw new Error(`Audio file is empty: ${input}`);
+  if (size > MAX_AUDIO_UPLOAD_BYTES) {
+    throw new Error(`Audio file is ${(size / (1024 * 1024)).toFixed(1)}MB; the API accepts at most 20MB: ${input}`);
+  }
+  return { base64: `data:${mime};base64,${await fileToBase64(input)}` };
 }
 
 /** Download ceiling per media kind. Images are ~MBs; a 20s UHD clip can be far larger. */

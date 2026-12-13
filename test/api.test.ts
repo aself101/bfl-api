@@ -49,9 +49,9 @@ describe('BflAPI Class', () => {
       expect(BASE_URL.startsWith('https://')).toBe(true);
     });
 
-    it('should have all 21 model endpoints', () => {
+    it('should have all 27 model endpoints', () => {
       expect(MODEL_ENDPOINTS).toBeDefined();
-      expect(Object.keys(MODEL_ENDPOINTS)).toHaveLength(21);
+      expect(Object.keys(MODEL_ENDPOINTS)).toHaveLength(27);
     });
 
     it('should have valid endpoint paths', () => {

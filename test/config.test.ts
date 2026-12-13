@@ -52,9 +52,9 @@ describe('Configuration Constants', () => {
   });
 
   describe('Model Endpoints', () => {
-    it('should have all 21 model endpoints', () => {
+    it('should have all 27 model endpoints', () => {
       expect(MODEL_ENDPOINTS).toBeDefined();
-      expect(Object.keys(MODEL_ENDPOINTS)).toHaveLength(21);
+      expect(Object.keys(MODEL_ENDPOINTS)).toHaveLength(27);
     });
 
     it('should derive MODEL_ENDPOINTS from MODELS', () => {
@@ -67,8 +67,16 @@ describe('Configuration Constants', () => {
       for (const info of Object.values(MODELS)) {
         expect(['image', 'video']).toContain(info.media);
         if (info.media === 'video') expect(info.defaultOutputFormat).toBeUndefined();
+        else if (info.path === '/v1/flux-3-image') expect(info.defaultOutputFormat).toBeUndefined();
         else expect(['jpeg', 'png', 'webp']).toContain(info.defaultOutputFormat);
       }
+    });
+
+    it('declares no output format for FLUX 3 Image only, whose schema has no output_format', () => {
+      const without = Object.entries(MODELS)
+        .filter(([, info]) => info.media === 'image' && info.defaultOutputFormat === undefined)
+        .map(([key]) => key);
+      expect(without).toEqual(['flux-3-image']);
     });
 
     it('should record png as the server default for Kontext and the FLUX Tools image endpoints', () => {
@@ -713,11 +721,12 @@ describe('Configuration Functions', () => {
         );
       });
 
-      it('should reject safety_tolerance above maximum (5)', () => {
-        const result = validateModelParams('flux-2-pro', { safety_tolerance: 6 });
+      it('accepts safety_tolerance 6 (the 2026-12 cap) and rejects 7', () => {
+        expect(validateModelParams('flux-2-pro', { safety_tolerance: 6 }).valid).toBe(true);
+        const result = validateModelParams('flux-2-pro', { safety_tolerance: 7 });
         expect(result.valid).toBe(false);
         expect(
-          result.errors.some((e) => e.includes('safety_tolerance must be between 0 and 5'))
+          result.errors.some((e) => e.includes('safety_tolerance must be between 0 and 6'))
         ).toBe(true);
       });
 
@@ -725,7 +734,7 @@ describe('Configuration Functions', () => {
         const result = validateModelParams('flux-2-pro', { safety_tolerance: -1 });
         expect(result.valid).toBe(false);
         expect(
-          result.errors.some((e) => e.includes('safety_tolerance must be between 0 and 5'))
+          result.errors.some((e) => e.includes('safety_tolerance must be between 0 and 6'))
         ).toBe(true);
       });
 
@@ -840,11 +849,12 @@ describe('Configuration Functions', () => {
         expect(result.errors.some((e) => e.includes('divisible by 16'))).toBe(true);
       });
 
-      it('should reject safety_tolerance outside range (0-5)', () => {
-        const aboveMax = validateModelParams('flux-2-flex', { safety_tolerance: 6 });
+      it('should reject safety_tolerance outside range (0-6)', () => {
+        expect(validateModelParams('flux-2-flex', { safety_tolerance: 6 }).valid).toBe(true);
+        const aboveMax = validateModelParams('flux-2-flex', { safety_tolerance: 7 });
         expect(aboveMax.valid).toBe(false);
         expect(
-          aboveMax.errors.some((e) => e.includes('safety_tolerance must be between 0 and 5'))
+          aboveMax.errors.some((e) => e.includes('safety_tolerance must be between 0 and 6'))
         ).toBe(true);
 
         const belowMin = validateModelParams('flux-2-flex', { safety_tolerance: -1 });
@@ -954,8 +964,9 @@ describe('Configuration Functions', () => {
         expect(bad.errors[0]).toBe('dilate_pixels must be between 0 and 25 for flux-erase');
       });
 
-      it('validates safety_tolerance 0-5 (tools ceiling)', () => {
-        expect(validateModelParams('flux-erase', { safety_tolerance: 6 }).valid).toBe(false);
+      it('validates safety_tolerance 0-6 (tools ceiling raised from 5 in the 2026-12 spec)', () => {
+        expect(validateModelParams('flux-erase', { safety_tolerance: 6 }).valid).toBe(true);
+        expect(validateModelParams('flux-erase', { safety_tolerance: 7 }).valid).toBe(false);
         expect(validateModelParams('flux-deblur', { safety_tolerance: 5 }).valid).toBe(true);
       });
     });
@@ -999,11 +1010,11 @@ describe('Configuration Functions', () => {
         expect(validateModelParams('flux-3-video', { mode: 'i2v', duration: 16 }).valid).toBe(true);
       });
 
-      it('uses the video safety_tolerance ceiling (0-4)', () => {
-        expect(validateModelParams('flux-3-video', { safety_tolerance: 4 }).valid).toBe(true);
-        expect(validateModelParams('flux-3-video', { safety_tolerance: 5 }).valid).toBe(false);
-        expect(validateModelParams('flux-video-edit', { safety_tolerance: 5 }).valid).toBe(false);
-        expect(validateModelParams('flux-video-upscale', { safety_tolerance: 5 }).valid).toBe(false);
+      it('uses the 0-6 safety_tolerance ceiling on video (raised from 4 in the 2026-12 spec)', () => {
+        for (const model of ['flux-3-video', 'flux-video-edit', 'flux-video-upscale', 'flux-3-1-video']) {
+          expect(validateModelParams(model, { safety_tolerance: 6 }).valid).toBe(true);
+          expect(validateModelParams(model, { safety_tolerance: 7 }).valid).toBe(false);
+        }
       });
     });
 

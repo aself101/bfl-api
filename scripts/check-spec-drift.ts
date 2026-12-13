@@ -11,7 +11,11 @@
  *      declares, which on a strict schema is a 422);
  *   3. every numeric range / enum the spec states has a matching entry in
  *      MODEL_CONSTRAINTS with the same bounds;
- *   4. the spec's output_format default equals MODELS[model].defaultOutputFormat.
+ *   4. the spec's output_format default equals MODELS[model].defaultOutputFormat;
+ *   5. every path in the spec is either wrapped (MODELS, or a utility method) or
+ *      listed in NOT_WRAPPED with a reason — a path BFL adds is a FAIL until one
+ *      of the two is true. Without this, FLUX 3 Image and 3.1 sat in the spec
+ *      for weeks while every run passed (docs/DECISIONS.md #18).
  *
  * Where the wrapper is *stricter* than the spec (a max the spec doesn't state,
  * a divisibility rule) it reports INFO, not FAIL — those are deliberate.
@@ -54,6 +58,31 @@ const IGNORED_SPEC_FIELDS: Partial<Record<ModelEndpointKey, Record<string, strin
     input_image_blob_path: 'internal storage path, not a client input',
   },
 };
+
+/**
+ * Models still exported whose endpoint BFL has removed from the spec. Reported
+ * as INFO, not FAIL: dropping the method is a breaking change, decided separately.
+ */
+const RETIRED_MODELS: Partial<Record<ModelEndpointKey, string>> = {
+  'flux-pro-fill-finetuned': 'retired by BFL (deprecation notice 2025-10-31, no migration path); absent from the 2026-12-13 spec',
+};
+
+/** Spec paths served by BflAPI methods outside MODELS (polling, account, finetunes). */
+const UTILITY_PATHS = new Set([
+  '/v1/get_result',
+  '/v1/credits',
+  '/v1/my_finetunes',
+  '/v1/finetune_details',
+  '/v1/delete_finetune',
+]);
+
+/** Spec paths the wrapper deliberately does not expose. Each needs a reason. */
+const NOT_WRAPPED: Record<string, string> = {
+  '/v1/flux-tools/vto-v1': 'superseded by vto-v2 with an identical request shape (DECISIONS #8)',
+};
+
+/** Models whose `mode` field is a real enum the wrapper constrains. */
+const MODE_CHECKED = new Set<ModelEndpointKey>(['flux-3-video', 'flux-outpaint', 'flux-3-1-image', 'flux-3-1-video']);
 
 /**
  * Legacy camelCase constraint keys → API field. Fields introduced in 2.0 live
@@ -182,7 +211,9 @@ function check(spec: Json): Finding[] {
     try {
       ({ props } = requestProps(spec, path));
     } catch (e) {
-      fail(model, `endpoint missing from spec: ${(e as Error).message}`);
+      const retired = RETIRED_MODELS[model];
+      if (retired) info(model, `endpoint absent from spec, kept as deprecated: ${retired}`);
+      else fail(model, `endpoint missing from spec: ${(e as Error).message}`);
       continue;
     }
 
@@ -209,7 +240,7 @@ function check(spec: Json): Finding[] {
       const hasRange = p.minimum !== undefined || p.maximum !== undefined;
       const hasEnum = Array.isArray(p.enum) && p.enum.length > 0;
       if (!hasRange && !hasEnum) continue;
-      if (field === 'mode' && model !== 'flux-3-video' && model !== 'flux-outpaint') continue;
+      if (field === 'mode' && !MODE_CHECKED.has(model)) continue;
 
       const mine = ourConstraint(model, field);
       if (!mine) {
@@ -274,6 +305,21 @@ function check(spec: Json): Finding[] {
     if (of && declared === undefined) fail(model, `spec has output_format but MODELS declares no defaultOutputFormat`);
   }
 
+  // 5. coverage: every spec path is wrapped, a utility, or deliberately skipped
+  const wrapped = new Set(Object.values(MODELS).map((m) => m.path));
+  for (const path of Object.keys(spec.paths as Json)) {
+    if (wrapped.has(path) || UTILITY_PATHS.has(path)) continue;
+    if (path in NOT_WRAPPED) {
+      findings.push({ level: 'INFO', model: '(spec)' as ModelEndpointKey, message: `${path} not wrapped: ${NOT_WRAPPED[path]}` });
+      continue;
+    }
+    findings.push({
+      level: 'FAIL',
+      model: '(spec)' as ModelEndpointKey,
+      message: `spec path ${path} is neither wrapped nor listed in NOT_WRAPPED`,
+    });
+  }
+
   return findings;
 }
 
@@ -285,7 +331,7 @@ function describe(p: Prop): string {
   return bits.join(', ');
 }
 
-/** Seed three kinds of drift into a copy of the spec and require each to be caught. */
+/** Seed six kinds of drift into a copy of the spec and require each to be caught. */
 function runControl(spec: Json): number {
   const clone = JSON.parse(JSON.stringify(spec)) as Json;
   const schemas = (clone.components as Json).schemas as Json;
@@ -298,6 +344,10 @@ function runControl(spec: Json): number {
   delete (((schemas.Flux2Inputs as Json).properties as Json) as Json).disable_pup;
   // (d) default change
   ((((schemas.FluxKontextProInputs as Json).properties as Json).output_format as Json)).default = 'jpeg';
+  // (e) a new endpoint
+  (clone.paths as Json)['/v1/flux-9-image'] = (clone.paths as Json)['/v1/flux-3-image'];
+  // (f) a cap tightened on a new model
+  (((schemas.Flux31ImageInputs as Json).properties as Json).safety_tolerance as Json).maximum = 4;
 
   const findings = check(clone).filter((f) => f.level === 'FAIL');
   const expect = [
@@ -306,6 +356,8 @@ function runControl(spec: Json): number {
     /flux-2-pro.*forwards "disable_pup" but the API no longer declares it/,
     /flux-2-max.*forwards "disable_pup" but the API no longer declares it/,
     /kontext-pro.*output_format default: spec "jpeg", MODELS "png"/,
+    /spec path \/v1\/flux-9-image is neither wrapped/,
+    /flux-3-1-image.*"safety_tolerance" maximum: spec 4, ours 6/,
   ];
   let ok = true;
   for (const re of expect) {

@@ -83,6 +83,9 @@ export const MODELS: ModelRegistry = {
   'flux-2-max': { path: '/v1/flux-2-max', label: 'FLUX.2 [max]', media: 'image', defaultOutputFormat: 'jpeg' },
   'flux-2-klein-4b': { path: '/v1/flux-2-klein-4b', label: 'FLUX.2 [klein] 4B', media: 'image', defaultOutputFormat: 'jpeg' },
   'flux-2-klein-9b': { path: '/v1/flux-2-klein-9b', label: 'FLUX.2 [klein] 9B', media: 'image', defaultOutputFormat: 'jpeg' },
+  // Preview endpoints: same request schema as the fixed snapshot; the weights change under them.
+  'flux-2-pro-preview': { path: '/v1/flux-2-pro-preview', label: 'FLUX.2 [pro] preview', media: 'image', defaultOutputFormat: 'jpeg' },
+  'flux-2-klein-9b-preview': { path: '/v1/flux-2-klein-9b-preview', label: 'FLUX.2 [klein] 9B preview', media: 'image', defaultOutputFormat: 'jpeg' },
   // FLUX Tools (image)
   'flux-deblur': { path: '/v1/flux-tools/deblur-v1', label: 'FLUX Deblur', media: 'image', defaultOutputFormat: 'png' },
   'flux-erase': { path: '/v1/flux-tools/erase-v1', label: 'FLUX Erase', media: 'image', defaultOutputFormat: 'png' },
@@ -92,6 +95,13 @@ export const MODELS: ModelRegistry = {
   'flux-3-video': { path: '/v1/flux-3-video', label: 'FLUX 3 Video', media: 'video' },
   'flux-video-edit': { path: '/v1/flux-tools/video-edit-v1', label: 'FLUX Video Edit', media: 'video' },
   'flux-video-upscale': { path: '/v1/flux-tools/video-upscale-v1', label: 'FLUX Video Upscale', media: 'video' },
+  // FLUX 3 / 3.1 (image). flux-3-image declares no output_format, so it has no default here;
+  // the CLI names its files from the result URL instead.
+  'flux-3-image': { path: '/v1/flux-3-image', label: 'FLUX 3 Image', media: 'image' },
+  'flux-3-image-klein': { path: '/v1/flux-3-image-klein', label: 'FLUX 3 Image Klein', media: 'image', defaultOutputFormat: 'jpeg' },
+  'flux-3-1-image': { path: '/v1/flux-3.1-image', label: 'FLUX 3.1 Image', media: 'image', defaultOutputFormat: 'jpeg' },
+  // FLUX 3.1 (video)
+  'flux-3-1-video': { path: '/v1/flux-3.1-video', label: 'FLUX 3.1 Video', media: 'video' },
 };
 
 /** Ordered list of every model key. */
@@ -108,6 +118,25 @@ const ASPECT_RATIOS_1_1 = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'];
 const OUTPUT_FORMATS = ['jpeg', 'png', 'webp'];
 const VIDEO_ASPECT_RATIOS = ['21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21', 'auto'];
 const VIDEO_RESOLUTIONS = ['hd', 'fhd', 'qhd', 'uhd'];
+/** The fifteen preset ratios of FLUX 3 Image, Klein and 3.1 Image. */
+const FLUX3_ASPECT_RATIOS = ['21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2', '9:21'];
+const FLUX3_RESOLUTIONS = ['768sq', '1k', '1.5k', '2k', '4k'];
+/**
+ * FLUX 3 Image Klein exact dimensions. The spec states [64, 6256] in the field
+ * descriptions only, not as minimum/maximum, so the drift check reports them as INFO.
+ */
+const FLUX3_KLEIN_DIMENSION = { min: 64, max: 6256, divisibleBy: 1 };
+/** FLUX 3 Image exact dimensions: [256, 6256], likewise stated only in the descriptions. */
+const FLUX3_IMAGE_DIMENSION = { min: 256, max: 6256, divisibleBy: 1 };
+/** Largest output of the FLUX 3 family: the 4k bin, 16.8 MP. */
+export const FLUX3_MAX_PIXELS = 16822272;
+/**
+ * Harm moderation tolerance. Every schema states 0-6 since the 2026-12 spec (it was
+ * 0-5 for FLUX.2 / tools and 0-4 for video). The spec also says the maximum is 4
+ * "without an approved organization moderation policy": that depends on the account,
+ * which the wrapper cannot see, so it enforces the schema's 6 and leaves 5-6 to the server.
+ */
+const SAFETY_TOLERANCE = { min: 0, max: 6 };
 /** FLUX.2 [pro]/[flex]/[max]/[klein] dimensions: the spec states only a minimum of 64. */
 const FLUX2_DIMENSION = { min: 64, max: 2048, divisibleBy: 16 };
 
@@ -121,6 +150,8 @@ const INPUT_IMAGES_8 = [
   'input_image_8',
 ] as const;
 const FLUX1_TAIL = ['seed', 'safety_tolerance', 'output_format', 'prompt_upsampling', ...COMMON_FIELDS] as const;
+const FLUX2_PRO_FIELDS = ['prompt', 'disable_pup', ...INPUT_IMAGES_8, 'seed', 'width', 'height', 'safety_tolerance', 'output_format', ...COMMON_FIELDS] as const;
+const FLUX2_KLEIN_FIELDS = ['prompt', ...INPUT_IMAGES_4, 'seed', 'width', 'height', 'safety_tolerance', 'output_format', ...COMMON_FIELDS] as const;
 
 /**
  * Per-mode request fields for FLUX 3 video. Each mode's server schema is strict
@@ -143,18 +174,20 @@ export const MODEL_FIELDS: Record<ModelEndpointKey, readonly string[]> = {
   'flux-dev': ['prompt', 'image_prompt', 'width', 'height', 'steps', 'guidance', ...FLUX1_TAIL],
   'flux-pro': ['prompt', 'image_prompt', 'width', 'height', ...FLUX1_TAIL],
   'flux-ultra': ['prompt', 'aspect_ratio', 'raw', 'image_prompt', 'image_prompt_strength', ...FLUX1_TAIL],
-  // No `user` on this schema (checked against the spec, 2026-09-20).
-  'flux-ultra-finetuned': ['finetune_id', 'finetune_strength', 'prompt', 'aspect_ratio', 'image_prompt', 'image_prompt_strength', 'seed', 'safety_tolerance', 'output_format', 'prompt_upsampling', 'webhook_url', 'webhook_secret'],
+  // `user` arrived on this schema between the 2026-09-20 and 2026-12-13 specs.
+  'flux-ultra-finetuned': ['finetune_id', 'finetune_strength', 'prompt', 'aspect_ratio', 'image_prompt', 'image_prompt_strength', ...FLUX1_TAIL],
   'flux-pro-fill': ['image', 'mask', 'prompt', 'steps', 'guidance', ...FLUX1_TAIL],
   'flux-pro-fill-finetuned': ['finetune_id', 'finetune_strength', 'image', 'mask', 'prompt', 'steps', 'guidance', ...FLUX1_TAIL],
   'flux-pro-expand': ['image', 'top', 'bottom', 'left', 'right', 'prompt', 'steps', 'guidance', ...FLUX1_TAIL],
   'kontext-pro': ['prompt', ...INPUT_IMAGES_4, 'aspect_ratio', ...FLUX1_TAIL],
   'kontext-max': ['prompt', ...INPUT_IMAGES_4, 'aspect_ratio', ...FLUX1_TAIL],
-  'flux-2-pro': ['prompt', 'disable_pup', ...INPUT_IMAGES_8, 'seed', 'width', 'height', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
+  'flux-2-pro': FLUX2_PRO_FIELDS,
   'flux-2-flex': ['prompt', 'prompt_upsampling', ...INPUT_IMAGES_8, 'seed', 'width', 'height', 'guidance', 'steps', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
-  'flux-2-max': ['prompt', 'disable_pup', ...INPUT_IMAGES_8, 'seed', 'width', 'height', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
-  'flux-2-klein-4b': ['prompt', ...INPUT_IMAGES_4, 'seed', 'width', 'height', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
-  'flux-2-klein-9b': ['prompt', ...INPUT_IMAGES_4, 'seed', 'width', 'height', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
+  'flux-2-max': FLUX2_PRO_FIELDS,
+  'flux-2-klein-4b': FLUX2_KLEIN_FIELDS,
+  'flux-2-klein-9b': FLUX2_KLEIN_FIELDS,
+  'flux-2-pro-preview': FLUX2_PRO_FIELDS,
+  'flux-2-klein-9b-preview': FLUX2_KLEIN_FIELDS,
   'flux-deblur': ['image', 'seed', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
   'flux-erase': ['image', 'mask', 'dilate_pixels', 'seed', 'safety_tolerance', 'output_format', ...COMMON_FIELDS],
   'flux-outpaint': ['input_image', 'width', 'height', 'auto_crop', 'safety_tolerance', 'output_format', 'prompt', 'reference_offset_x', 'reference_offset_y', 'mode', 'disable_pup', 'user'],
@@ -162,6 +195,12 @@ export const MODEL_FIELDS: Record<ModelEndpointKey, readonly string[]> = {
   'flux-3-video': [...new Set(Object.values(FLUX3_VIDEO_MODE_FIELDS).flat())],
   'flux-video-edit': ['video', 'prompt', 'safety_tolerance', 'user'],
   'flux-video-upscale': ['input_video', 'prompt', 'creativity', 'upscale_factor', 'safety_tolerance', ...COMMON_FIELDS],
+  // No seed, output_format or webhook fields on this schema.
+  'flux-3-image': ['user', 'prompt', 'images', 'aspect_ratio', 'resolution', 'width', 'height', 'safety_tolerance', 'grounding', 'version'],
+  // No grounding, version or webhook fields; adds seed, steps, output_format.
+  'flux-3-image-klein': ['user', 'prompt', 'images', 'aspect_ratio', 'resolution', 'width', 'height', 'seed', 'safety_tolerance', 'output_format', 'steps'],
+  'flux-3-1-image': ['prompt', 'images', 'mask', 'aspect_ratio', 'resolution', 'width', 'height', 'safety_tolerance', 'grounding', 'bounding_boxes', 'version', 'mode', 'output_format', ...COMMON_FIELDS],
+  'flux-3-1-video': ['prompt', 'mode', 'start_frame', 'references', 'aspect_ratio', 'duration', 'resolution', 'version', 'safety_tolerance', ...COMMON_FIELDS],
 };
 
 // Model parameter constraints
@@ -171,14 +210,14 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     height: { min: 256, max: 1440, divisibleBy: 32 },
     steps: { min: 1, max: 50 },
     guidance: { min: 1.5, max: 5 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
   'flux-pro': {
     width: { min: 256, max: 1440, divisibleBy: 32 },
     height: { min: 256, max: 1440, divisibleBy: 32 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
@@ -186,7 +225,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     aspectRatios: ASPECT_RATIOS_1_1,
     raw: [true, false],
     imagePromptStrength: { min: 0, max: 1 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
@@ -194,14 +233,14 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     aspectRatios: ASPECT_RATIOS_1_1,
     imagePromptStrength: { min: 0, max: 1 },
     finetuneStrength: { min: 0, max: 2 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
   'flux-pro-fill': {
     steps: { min: 15, max: 50 },
     guidance: { min: 1.5, max: 100 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
@@ -209,7 +248,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     finetuneStrength: { min: 0, max: 2 },
     steps: { min: 15, max: 50 },
     guidance: { min: 1.5, max: 100 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
@@ -220,20 +259,20 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     right: { min: 0, max: 2048 },
     steps: { min: 15, max: 50 },
     guidance: { min: 1.5, max: 100 },
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
   'kontext-pro': {
     aspectRatios: ASPECT_RATIOS_1_1,
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 4,
   },
   'kontext-max': {
     aspectRatios: ASPECT_RATIOS_1_1,
-    safetyTolerance: { min: 0, max: 6 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 4,
@@ -241,7 +280,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
   'flux-2-pro': {
     width: FLUX2_DIMENSION,
     height: FLUX2_DIMENSION,
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 8,
@@ -251,7 +290,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     height: FLUX2_DIMENSION,
     guidance: { min: 1.5, max: 10 },
     steps: { min: 1, max: 50 },
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 8,
@@ -259,7 +298,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
   'flux-2-max': {
     width: FLUX2_DIMENSION,
     height: FLUX2_DIMENSION,
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 8,
@@ -267,7 +306,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
   'flux-2-klein-4b': {
     width: FLUX2_DIMENSION,
     height: FLUX2_DIMENSION,
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 4,
@@ -275,17 +314,33 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
   'flux-2-klein-9b': {
     width: FLUX2_DIMENSION,
     height: FLUX2_DIMENSION,
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
+    outputFormats: OUTPUT_FORMATS,
+    promptMaxLength: 10000,
+    maxInputImages: 4,
+  },
+  'flux-2-pro-preview': {
+    width: FLUX2_DIMENSION,
+    height: FLUX2_DIMENSION,
+    safetyTolerance: SAFETY_TOLERANCE,
+    outputFormats: OUTPUT_FORMATS,
+    promptMaxLength: 10000,
+    maxInputImages: 8,
+  },
+  'flux-2-klein-9b-preview': {
+    width: FLUX2_DIMENSION,
+    height: FLUX2_DIMENSION,
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     maxInputImages: 4,
   },
   'flux-deblur': {
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
   },
   'flux-erase': {
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     fields: {
       dilate_pixels: { range: { min: 0, max: 25 } },
@@ -295,7 +350,7 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     // Outpaint canvas: spec states only min 64, no divisibility requirement.
     width: { min: 64, max: 4096, divisibleBy: 1 },
     height: { min: 64, max: 4096, divisibleBy: 1 },
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
     fields: {
@@ -303,12 +358,12 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     },
   },
   'flux-vto': {
-    safetyTolerance: { min: 0, max: 5 },
+    safetyTolerance: SAFETY_TOLERANCE,
     outputFormats: OUTPUT_FORMATS,
     promptMaxLength: 10000,
   },
   'flux-3-video': {
-    safetyTolerance: { min: 0, max: 4 },
+    safetyTolerance: SAFETY_TOLERANCE,
     fields: {
       mode: { enum: ['t2v', 'i2v', 'v2v', 'draft_enhance'] },
       aspect_ratio: { enum: VIDEO_ASPECT_RATIOS },
@@ -319,14 +374,61 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
     },
   },
   'flux-video-edit': {
-    safetyTolerance: { min: 0, max: 4 },
+    safetyTolerance: SAFETY_TOLERANCE,
     promptMaxLength: 4096,
   },
   'flux-video-upscale': {
-    safetyTolerance: { min: 0, max: 4 },
+    safetyTolerance: SAFETY_TOLERANCE,
     fields: {
       creativity: { enum: [0, 1] },
       upscale_factor: { range: { min: 1.5, max: 3 } },
+    },
+  },
+  // FLUX 3 / 3.1 image. Pixel-area and paired width/height rules depend on more than
+  // one field, so validateModelParams checks them after the per-field table.
+  'flux-3-image': {
+    width: FLUX3_IMAGE_DIMENSION,
+    height: FLUX3_IMAGE_DIMENSION,
+    aspectRatios: [...FLUX3_ASPECT_RATIOS, 'auto'],
+    safetyTolerance: SAFETY_TOLERANCE,
+    fields: {
+      resolution: { enum: [...FLUX3_RESOLUTIONS, 'match_input'] },
+      version: { enum: ['latest'] },
+    },
+  },
+  'flux-3-image-klein': {
+    width: FLUX3_KLEIN_DIMENSION,
+    height: FLUX3_KLEIN_DIMENSION,
+    steps: { min: 1, max: 16 },
+    aspectRatios: [...FLUX3_ASPECT_RATIOS, 'auto'],
+    safetyTolerance: SAFETY_TOLERANCE,
+    outputFormats: ['jpeg', 'png'],
+    fields: {
+      resolution: { enum: FLUX3_RESOLUTIONS },
+      seed: { range: { min: 0, max: 4294967295 } },
+    },
+  },
+  'flux-3-1-image': {
+    aspectRatios: [...FLUX3_ASPECT_RATIOS, 'match_first_image', 'auto'],
+    safetyTolerance: SAFETY_TOLERANCE,
+    outputFormats: ['jpeg', 'png'],
+    fields: {
+      resolution: {
+        enum: ['1MP', '2MP', '4MP', '8MP', '12MP', '16MP', '1k', '2k', '4k', 'hd', 'fhd', 'qhd', 'uhd', 'match_first_image', 'auto'],
+      },
+      grounding: { enum: ['auto', 'force', 'off'] },
+      mode: { enum: ['fast', 'quality'] },
+      version: { enum: ['latest'] },
+    },
+  },
+  'flux-3-1-video': {
+    safetyTolerance: SAFETY_TOLERANCE,
+    fields: {
+      mode: { enum: ['fast', 'quality'] },
+      aspect_ratio: { enum: VIDEO_ASPECT_RATIOS },
+      duration: { range: { min: 5, max: 20 }, enum: ['auto'] },
+      resolution: { enum: VIDEO_RESOLUTIONS },
+      version: { enum: ['latest'] },
     },
   },
 };
@@ -436,6 +538,91 @@ interface ValidationParams {
   mode?: string;
   duration?: number | string;
   [key: string]: unknown;
+}
+
+/**
+ * Rules of the FLUX 3 / 3.1 schemas that involve more than one field, which the
+ * per-field table cannot express. Each comes from the schema's own description
+ * (2026-12-13 spec); the server enforces them too, this only saves the round trip.
+ */
+const FLUX3_FAMILY_RULES: Record<string, { maxImages: number; maxImagesWithMask?: number; minPixels?: number; maxPixelsWithImages?: number; maxAspect?: number }> = {
+  'flux-3-image': { maxImages: 10, maxPixelsWithImages: 4194304 },
+  'flux-3-image-klein': { maxImages: 10 },
+  'flux-3-1-image': { maxImages: 10, maxImagesWithMask: 9, minPixels: 250000, maxAspect: 8 },
+};
+
+/**
+ * FLUX 3.1 Video media rules: `start_frame` and `references` are exclusive, there
+ * are 1-8 references, and each sets exactly one of `url` / `base64`.
+ * Exported for the API method, which checks the same before submit.
+ */
+export function validateFlux31VideoInputs(params: { start_frame?: unknown; references?: unknown }): string[] {
+  const errors: string[] = [];
+  const refs = params.references;
+  const hasStart = params.start_frame !== undefined && params.start_frame !== null && params.start_frame !== '';
+  if (refs !== undefined && refs !== null) {
+    if (!Array.isArray(refs)) {
+      errors.push('references must be an array for flux-3-1-video');
+      return errors;
+    }
+    if (hasStart) errors.push('start_frame and references cannot be sent together for flux-3-1-video');
+    if (refs.length < 1 || refs.length > 8) {
+      errors.push(`references must hold 1 to 8 entries for flux-3-1-video (provided ${refs.length})`);
+    }
+    refs.forEach((r, i) => {
+      const ref = (r ?? {}) as { type?: unknown; url?: unknown; base64?: unknown };
+      if (ref.type !== 'image' && ref.type !== 'video' && ref.type !== 'audio') {
+        errors.push(`references[${i}].type must be image, video or audio`);
+      }
+      const hasUrl = typeof ref.url === 'string' && ref.url !== '';
+      const hasB64 = typeof ref.base64 === 'string' && ref.base64 !== '';
+      if (hasUrl === hasB64) {
+        errors.push(`references[${i}] must set exactly one of url or base64`);
+      }
+    });
+  }
+  return errors;
+}
+
+function validateFlux3Family(model: string, params: ValidationParams): string[] {
+  const errors: string[] = [];
+  const rule = FLUX3_FAMILY_RULES[model];
+  const images = params.images === undefined || params.images === null
+    ? []
+    : Array.isArray(params.images) ? params.images : [params.images];
+  const hasMask = params.mask !== undefined && params.mask !== null && params.mask !== '';
+  const maxImages = hasMask && rule.maxImagesWithMask !== undefined ? rule.maxImagesWithMask : rule.maxImages;
+  if (images.length > maxImages) {
+    errors.push(`Maximum ${maxImages} images allowed for ${model}${hasMask ? ' with a mask' : ''} (provided ${images.length})`);
+  }
+  if (hasMask && images.length === 0) {
+    errors.push(`mask needs at least one image for ${model}: it masks image 1`);
+  }
+
+  const hasW = typeof params.width === 'number';
+  const hasH = typeof params.height === 'number';
+  if (hasW !== hasH) {
+    errors.push(`width and height must be set together for ${model}`);
+  } else if (hasW && hasH) {
+    const w = params.width as number;
+    const h = params.height as number;
+    const pixels = w * h;
+    const cap = images.length > 0 && rule.maxPixelsWithImages !== undefined ? rule.maxPixelsWithImages : FLUX3_MAX_PIXELS;
+    if (pixels > cap) {
+      errors.push(`width × height must be at most ${cap} pixels for ${model}${cap !== FLUX3_MAX_PIXELS ? ' with reference images' : ''} (got ${pixels})`);
+    }
+    if (rule.minPixels !== undefined && pixels < rule.minPixels) {
+      errors.push(`width × height must be at least ${rule.minPixels} pixels for ${model} (got ${pixels})`);
+    }
+    if (rule.maxAspect !== undefined && w > 0 && h > 0 && Math.max(w, h) / Math.min(w, h) > rule.maxAspect) {
+      errors.push(`aspect ratio must be within ${rule.maxAspect}:1 for ${model}`);
+    }
+  }
+
+  if (model === 'flux-3-1-image' && Array.isArray(params.bounding_boxes) && params.bounding_boxes.length > 32) {
+    errors.push(`Maximum 32 bounding_boxes allowed for ${model} (provided ${params.bounding_boxes.length})`);
+  }
+  return errors;
 }
 
 /**
@@ -602,11 +789,20 @@ export function validateModelParams(model: string, params: ValidationParams): Va
     }
   }
 
+  // FLUX 3.1 Video: start_frame and references are alternative tasks
+  if (model === 'flux-3-1-video') {
+    errors.push(...validateFlux31VideoInputs(params as { start_frame?: unknown; references?: unknown }));
+  }
+
   // FLUX 3 video-continuation caps duration at 15s (t2v/i2v allow 20)
   if (model === 'flux-3-video' && params.mode === 'v2v' && typeof params.duration === 'number') {
     if (params.duration > 15) {
       errors.push('duration must be between 5 and 15 for flux-3-video in v2v mode');
     }
+  }
+
+  if (model in FLUX3_FAMILY_RULES) {
+    errors.push(...validateFlux3Family(model, params));
   }
 
   // Validate maxInputImages (FLUX.2 models)
